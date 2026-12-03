@@ -42,10 +42,11 @@ SCHEMA_VERSION = 1
 def engine_sha256() -> str:
     """The engine's source, by content, as this process found it when it started.
 
-    ``__version__`` has said 0.1.0 from the start, so a part saved by other code would
-    otherwise be reused as if this code had made it. Read once because the checks can outlast
-    an edit: they take an hour, a run takes eight and a dashboard stays up for days, and source
-    edited meanwhile did not run them. Reading it afresh would hand that edit their verdict.
+    ``__version__`` only moves on releases rather than on every commit, so a part saved by
+    other code would otherwise be reused as if this code had made it. Read once because the
+    checks can outlast an edit: they take an hour, a run takes eight and a dashboard stays up
+    for days, and source edited meanwhile did not run them. Reading it afresh would hand that
+    edit their verdict.
     """
     root = Path(genetics.__file__).resolve().parent
     rolled = hashlib.sha256()

@@ -189,6 +189,27 @@ def test_every_plink_artifact_name_is_ignored() -> None:
 
 
 @requires_git
+def test_every_derived_reference_sqlite_index_is_ignored() -> None:
+    """Derived reference SQLite indexes must stay ignored even if copied outside data/references/."""
+    root = repo_root()
+    indexes = [
+        "clinvar_lookup.sqlite",
+        "clinvar_lookup.sqlite-wal",
+        "gnomad_frequencies.sqlite",
+        "gnomad_frequencies.sqlite-shm",
+        "gnomad_exome_coverage.sqlite",
+        "gnomad_exome_coverage.sqlite.provenance.json",
+    ]
+    tracked = [
+        name
+        for name in indexes
+        if subprocess.run(["git", "check-ignore", "-q", name], cwd=root, check=False).returncode
+        != 0
+    ]
+    assert not tracked, f"these derived reference indexes would be committable: {tracked}"
+
+
+@requires_git
 def test_manifest_and_lock_stay_trackable() -> None:
     """Reproducible builds depend on these being committed alongside ignored payloads."""
     root = repo_root()

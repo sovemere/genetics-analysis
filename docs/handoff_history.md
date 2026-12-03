@@ -1,15 +1,288 @@
-# Handoff history: milestone records M7 to M14
+# Handoff history: milestone records M7 to M15.1 prep
 
 The entry contracts and acceptance records that [handoff.md](handoff.md) accumulated
 from M7 to M14, moved here verbatim on 2026-11-23 when that file was cut back to
-current state. Nothing here is current guidance; where a record and the code disagree,
-the code is right and the record is history.
+current state, plus the superseded M15.1 entry contract, run sheet, network-block
+procedure, and M14.7 handover archived on 2026-12-03 after `v1.1.0` closed. Nothing
+here is current guidance; where a record and the code disagree, the code is right
+and the record is history.
+
+<a id="next-open-step-m151-full-run"></a>
+
+## Archived pre-M15.1 entry contract, run sheet, and network block (archived 2026-12-03)
+
+*Moved verbatim from [handoff.md](handoff.md) after M15.1 passed on 2026-11-26 ([accepted record](handoff.md#m151-record)) and the v1.1 follow-ups closed on 2026-12-03.*
+
+M15.1: a full run on the real file, offline, start to finish, recording wall-clock and peak
+memory in the progress log, and re-running M4.10's OS-level network block at full pipeline
+scope. Nothing has been selected or verified beyond what is listed here.
+
+What already exists:
+
+- **The run.** `genetics run --input <export>` with imputation on by default (AGENTS.md
+  §4.3), writing outside the repository (§1.5). `genetics ci-local` and the suites run every
+  stage on synthetic data only.
+- **The OS-level block (M4.10)** is `genetics/testing/isolation.py`: a Linux network
+  namespace (`unshare --map-root-user --net`, or `sudo -n --preserve-env=<names> unshare
+  --net` where isolation is required). **Windows has no unprivileged mechanism and skips.**
+
+What is open:
+
+- **This is the owner's step.** It opens the real export, so an agent may run it only when
+  the owner asks, and nothing from it (a card, a count that echoes a call, a log line) goes
+  into a commit, an issue, a search or a prompt (§1.1, §1.3). Only wall-clock, peak memory,
+  stage timings and pass or fail belong in the progress log.
+- **The network block is decided: option A, a Windows Firewall block (2026-11-23).** M4.10's
+  namespace skips on Windows, and the owner chose a firewall block of every outbound
+  connection on the machine, with the coding agent's own programs as the one exception
+  (Claude Code then; Google Antigravity since 2026-11-25, [below](#m151-network-block)), over WSL2
+  or per-program rules. It is in `scripts/windows/m151/` and was tested; see
+  [the network block](#m151-network-block) below.
+- **Peak memory** is sampled across the run's whole process tree (Beagle's JVM, PLINK, R) by
+  `scripts/windows/m151/run_session.ps1`, which also runs each session (run sheet item 5).
+- **When:** the owner will start M15.1 later; it is prepared, not started.
+
+<a id="m151-run-sheet"></a>
+
+### M15.1 run sheet (prepared 2026-11-20, not yet run)
+
+**Expected duration: about 9–10½ hours of unattended run**, plus HLA (opted in, not yet timed), and
+the network-block setup below. This is an extrapolation from the one measured real-export
+run (7 h 49 min on 2026-11-05, `e30879d`), scaled for the polygenic cards added since: 21
+now, 14 then. That run's own estimate (5¾–6 h) was about 30% low, so read the range as a
+floor.
+
+| Stage | Measured 2026-11-05 | Expected for M15.1 | Why |
+|---|---|---|---|
+| Score references, ingest, ancestry | 7.4 min, warm | 10–30 min | the seven newer scores' 1000 Genomes extractions are not cached |
+| Imputation, 23 jobs | 3 h 31 min | about 3.5 h | fresh: the engine changed, so no saved part is reused |
+| One read of the imputed doses | 51.5 min | about 50 min | |
+| ClinVar coverage, ROH, archaic | 12 min | about 12 min | |
+| Polygenic scores | 1 h 59 min for 14 | about 3 h for 21 | about 8.5 min a score on the real export |
+| PGx | 11 s | seconds | |
+| HLA | did not run | not measured | HIBAG classifiers not fetched; R subprocess |
+| Saving | 67 min | about 75 min | about 1 min of checks per added score |
+
+Memory should stay near the last peaks (Python 14.7 GB, Java 4.3 GB, at least 6.9 GB free):
+scores load one at a time, so seven more add time, not memory. The save writes the
+deep-check record, so the first read afterwards should take seconds, not 54 min.
+
+**Before starting** (checked 2026-11-22 with `genetics refs status`, `genetics tools
+status` and `genetics doctor`, after the project review's scopes 1 and 2):
+
+1. **The network block is option A (decided 2026-11-23)**: Windows Firewall refuses every
+   outbound connection except the coding agent's (Antigravity's two programs since
+   2026-11-25), for the length of each session. See
+   [the network block](#m151-network-block) for how it works, how it was tested and what it
+   does not cover. WSL2 was not chosen: it needs the references (63 GB of gnomAD exomes
+   alone), tools, Java 17 and R inside Linux, and its timings would not be comparable.
+2. **HLA is included (decided 2026-11-23).** The owner opted in to the four HIBAG
+   classifiers, whose model licence M15.4 confirmed is unestablished rather than
+   prohibitive; they are fetched, recorded in the lock with `opt_in_granted`, and `refs
+   status` reports them complete. R 4.6.1 and HIBAG 1.48.2 are installed, `doctor` reports
+   them ready, and the native HIBAG tests (`tests/hla/test_native.py`, with
+   `GENETICS_HIBAG_TEST_REFERENCES` set to the references root) pass against the fetched
+   files. **Every session's command therefore carries `--hla-model-opt-in`**, since the
+   parts are reused only under the same options.
+3. **References.** Every source a shipped stage reads is complete and in the committed
+   lock: all 21 polygenic score files, the Y tree (recorded at M15.4; it had been missing),
+   and PharmGKB and CPIC with their recorded opt-ins. Missing, and read by no shipped stage:
+   `gwas_catalog`, `panukbb_manifest`, `finngen_r12` and the optional gnomAD genomes.
+4. **Java 17** on `JAVA_HOME`, at
+   `%LOCALAPPDATA%/genetics-analysis/tools/java17/jdk-17.0.20.1+1-jre`: the machine's default
+   `java`, which `doctor` reports, is Java 8, and the pinned bref tools refuse it. The other
+   pinned tools (PLINK 2, PLINK 1.9, Beagle, bref3, unbref3) are installed.
+   `run_session.ps1` sets `JAVA_HOME` and `PATH` to it for the run.
+5. **Peak memory is sampled by `run_session.ps1`**: every 5 s it sums the working set of the
+   run's whole process tree, and keeps each program's own peak as Windows tracks it
+   (`PeakWorkingSetSize`, so a spike between samples still counts) and the lowest free
+   memory seen.
+6. **Run `genetics runs list --verify` first:** engine source has changed since the last read
+   of a saved run (the review's fixes), so the dashboard would otherwise pay that check later.
+   It repeats the deep checks for every saved run, about an hour per imputed run, whatever
+   their records say (M15.2).
+7. **The data directory must be outside the checkout.** Since M15.3 the app refuses one that
+   resolves inside it, from `GENETICS_DATA_DIR` or from `LOCALAPPDATA`. Run from an ordinary
+   shell, not a sandbox that redirects `LOCALAPPDATA`. `doctor` reported 143 GB free. The
+   `.sandbox_localappdata/` a 2026-10-16 sandbox left in the checkout (12 public score
+   reference distributions) was deleted on 2026-11-23.
+8. **Expect more `likely-artifact` tiers than on 2026-11-05.** The engine review's B1 fix lets
+   the rare-call gate fire for alleles gnomAD has seen once; that is the fix working, not a
+   regression. **Expect higher tiers on the trait and nutrition cards too:** the M15.5
+   pre-run review priced their non-coding loci from 1000 Genomes, so 21 cards are no longer
+   held at `moderate` for want of a frequency (the counts are cached; about 3 min uncached).
+   `bnc2_freckling` drops to `moderate` under the new replication ceiling. Record the commit
+   the run starts from.
+9. **Rewrite CRLF working copies as LF first** (found by the code health review; done on
+   2026-11-23, re-check before session 1). A run
+   digests the engine source, the knowledge pack and the tools manifest as they sit on
+   disk, and 60 tracked files here have CRLF or mixed endings, including 24 under
+   `src/genetics`, a knowledge file and `data/tools.yaml`. Git normalises them, so status is
+   clean, but the run would record digests a fresh clone of its commit cannot reproduce.
+   List them with `git ls-files --eol | grep -E "w/(crlf|mixed)"`, then delete each and
+   `git checkout -- <path>` it, before session 1 and never between sessions: an editor that
+   flips a `.py` file's endings changes `engine_sha256`, and the saved parts are not reused.
+
+**The command:** `genetics run --input <export> --restart --hla-model-opt-in`, with imputation
+on (the default).
+`--restart` discards parts left by an earlier interrupted run, so the timings are of a run
+from the start. Use `--restart` for the first session only; see the next paragraph. Progress goes to stderr; keep it, since it carries the stage timings.
+Until M15.2 this flag was not reachable from the command line; it is now, and a test holds it.
+
+**Each session runs through the scripts, in this order** (all in `scripts/windows/m151/`,
+started with `powershell -ExecutionPolicy Bypass -File <script> ...`):
+
+1. `netblock.ps1 apply`: a UAC prompt, then the block (see [below](#m151-network-block)).
+2. `run_session.ps1 -Export <export> -Session <n>`, from Windows PowerShell, not the Store
+   `pwsh` (which its own package rule exempts from the block). It runs the command above
+   (`--restart` in session 1 only) after refusing to start unless `netblock.ps1 check`
+   proves the block, the checkout is clean with no CRLF working copy (item 9), and, in
+   sessions 2 and 3, the commit and environment (installed packages, R and HIBAG, Java, the
+   `GENETICS_*` overrides) are those session 1 recorded. Session 1 stops itself at the
+   line in the table below; a later session stops itself at once if the run is not
+   resuming. `-StopAfterHours 4` ends session 2. Parts are written whole and renamed into
+   place, so a stop loses only the part in progress.
+3. `netblock.ps1 restore` (a UAC prompt), then `netblock.ps1 report`.
+
+`run_session.ps1` keeps the run's stdout and stderr whole under
+`%LOCALAPPDATA%\genetics-analysis\m151` and writes `session-<n>.summary.json` beside them:
+wall-clock, how the session ended, whether it resumed, peak memory, whether the block held
+throughout, the process ids of the run's tree, and each progress line timed from the start
+with every digit and digest masked. An agent reads the summary, never the raw logs. It was
+tried on 2026-11-23 on a synthetic export, without the block: session 1 stopped on time and
+took its whole process tree down; session 2 saw that nothing was saved and stopped before
+redoing work.
+
+**If a session stops on an error, resume it.** M15.2 saw one transient "PLINK reference
+scoring failed" that the same command, without `--restart`, then got past; only the score in
+progress is repeated. Record the error line (it is categorical and names no genotype).
+
+**Running it in sessions.** The run does not have to be one sitting. `genetics run` saves
+its long parts as they finish (`run/parts.py`): the imputation, the dose read, each
+polygenic score, and the PGx and HLA calls. Running the same command again without
+`--restart` resumes after the last one saved. `genetics run` has no option to stop at a
+stage, so `run_session.ps1` ends each session at a line that follows a saved part:
+
+| Session | Covers | About | Stop at |
+|---|---|---|---|
+| 1 | score references, ingest, ancestry, imputation | 3¾–4 h | `Reading imputed doses once for card inputs, polygenic scores and PGx ...`, which is printed just after the imputation part is saved; `run_session.ps1` stops there by default |
+| 2 | dose read, ClinVar, ROH, archaic, most scores | about 4 h | any point once the dose read is done (`-StopAfterHours 4`); each score is saved as it finishes, so only the score in progress is lost |
+| 3 | the remaining scores, PGx, HLA, saving | 1½–2½ h | runs to the end; the saved parts are removed once the bundle is written |
+
+- **Start session 2 and 3 with the same command, without `--restart`.** The first line must
+  read `Resuming an interrupted run of this export from its saved parts: imputation, ...`.
+  If it reads `Saving this run's parts as they finish ...` instead, the parts were not
+  matched; stop at once, or imputation runs again from the start.
+- **Change nothing between sessions.** Parts are reused only under the same export file,
+  the same Python source under `src/genetics` (by content, `checks.engine_sha256`), the same
+  knowledge pack, reference lock and tools, and the same options, so `--hla-model-opt-in` is
+  decided before session 1. Templates, styles and docs do not count; a `.py` edit does. Any
+  code change from a project review waits until the bundle is saved, or lands before
+  session 1.
+- **Keep the environment fixed too** (project engine review F1). The parts' contract does not
+  name the installed Python packages or the `GENETICS_BEAGLE_JAR`, `GENETICS_RSCRIPT` and
+  `JAVA_HOME` overrides. A reused part keeps its own provenance, so nothing false is saved,
+  but a resume across such a change mixes tool builds between parts. Do not `uv pip install`,
+  upgrade R or HIBAG, or change those variables between sessions.
+- **Each resume repeats some work:** ingest, ancestry and the score references (from their
+  cache), and reopening the saved imputation by its dosage files' digests (4.6 GB to hash;
+  not yet timed). ClinVar, ROH and archaic (about 12 min) are not saved as parts, so each
+  session that gets past the dose read computes them again. Record each session's start,
+  its resume overhead and its stages.
+- **The network block** must be in place for every session, not only the first;
+  `run_session.ps1` refuses to start without it. Lift it between sessions, since it takes
+  the whole machine offline but for the coding agent.
+- **What this measures.** The stage timings stay comparable with the table above, and the
+  sum of the sessions less their resume overhead estimates an uninterrupted run. It is not
+  an uninterrupted wall-clock; say so in the record. It also exercises the resume path on
+  the real export, which the 2026-11-05 run did not.
+
+**What to record, and where.** In the [progress log](progress_log.md) and the M15.1 record here: the
+commit, wall-clock in total and per stage, peak memory per process and free memory, bundle
+and cache sizes, whether every outbound request was refused by the block, and pass or fail.
+The session summaries hold all but the sizes; `netblock.ps1 report` gives the refusals,
+and the pass for the block is zero connection attempts by the run's own processes.
+Never results, card outcomes, per-sample counts or anything a stage printed about the
+genome (AGENTS.md §1.1, and the 2026-11-05 history rewrite). Then compare the stage times
+with the table above, and say which estimate was off and why if that is known.
+
+<a id="m151-network-block"></a>
+
+### M15.1 network block: option A (decided and tested 2026-11-23)
+
+**What it is.** `netblock.ps1 apply` sets every Windows Firewall profile to block outbound
+traffic by default, adds an allow rule for each executable of the coding agent it is run
+from, found among its parent processes (so the agent driving the run keeps working;
+`-AllowProgram <path>[;<path>...]` names them instead, and `-AllowProgram none` exempts
+nothing when the owner runs it alone), and turns on auditing of refused connections (Security event 5157, which
+names the program and process id). It saves the settings it replaced and schedules a
+restore as SYSTEM after 8 hours, longer than any session, which also runs after a reboot.
+`netblock.ps1 restore` puts the saved settings back exactly, removes the rule and the task,
+and exports the refusals to `%LOCALAPPDATA%\genetics-analysis\netblock`, outside the
+checkout. `netblock.ps1 check` proves the block by connecting to 192.0.2.1 (TEST-NET-1,
+routed nowhere) from the run's Python, a child of it and Rscript: the firewall refuses at
+once, while without it the attempt can only time out, so no host is contacted either way.
+
+**Why this and not the alternatives.** It covers every program, including ones nobody thought
+to list; per-program rules (option B) are only as complete as their list, and the run's
+`python.exe` is uv's launcher for a base interpreter elsewhere, which is the process that
+would connect. Airplane mode leaves no record of what tried. WSL2 is noted under item 1.
+
+**The trial.** With the block on, from both Git Bash and the Store PowerShell: Python, a
+Python child, curl and Rscript were all refused with WinError 10013 (a firewall refusal),
+every attempt appeared in the audit with its program, Claude Code kept working, and none of
+its connections was refused. The automatic restore then fired on time and left the profiles,
+rules and network as they were before.
+
+**The agent is now Google Antigravity (2026-11-25).** The trial above ran under Claude Code,
+whose one executable, `claude.exe`, `apply` found among its parent processes. Under
+Antigravity no `claude.exe` is there and `apply` would have refused to start. A shell here
+runs under Antigravity's `language_server.exe` (which makes the agent's model calls), under
+`Antigravity.exe`, and both hold connections of their own; `apply` now finds either agent
+and adds one allow rule for each of Antigravity's two executables (`-AllowProgram` takes a
+`;`-separated list). A rule exempts an executable path, not a process tree, so the run's
+`python.exe`, Java, PLINK and R, started from the agent's shell, are refused as before. The detection was checked without applying a block, and the block itself was **tried under
+Antigravity on 2026-11-25** (0.5 h auto-restore, `netblock.ps1 check` passed, Antigravity
+kept working on PC and via phone remote control, 0 refusals of Antigravity, clean restore)
+before M15.1 ran on 2026-11-26.
+
+**What it does not cover, to state in the record:**
+
+- **DNS lookups still leave the machine**, through Windows' DNS client service, which a
+  built-in rule allows and the agent needs. A lookup carries a host name, never data, and
+  the connection after it is refused and logged. Say "every outbound connection was refused",
+  not "nothing left the machine".
+- **The Store build of PowerShell is exempt** through its package's own allow rule. The
+  pipeline never starts PowerShell (nothing in `src/` does), programs started from it were
+  refused in the trial, and `run_session.ps1` is run with Windows PowerShell for that reason.
+- **The whole machine is offline but for the agent** while it is on: the trial's 15 minutes
+  refused about 4,700 connections from browsers, chat, game and sync clients.
+- **Java and PLINK were not probed by name.** The block refuses every program but one, so a
+  probe of each would test the same rule; the audit would name them if they tried.
+
+What M14.7 hands over:
+
+- **`genetics.testing.accessibility.audit(html, page=True)`** lists a page's markup
+  problems; a new page or partial is audited by adding its address to `PAGES` in
+  `tests/web/test_accessibility.py`, or, for a run only another suite saves, by calling
+  `audit` there as `tests/web/test_ancestry_page.py` does.
+- **A card face's link is its title** (`h3.cardtitle > a.cardlink`, `h4` in the assay-limit
+  block). A test that looked for the title as the heading's whole text now finds it inside
+  the link. The face's layout and the stretched link's positioning are on `.cardface`, which
+  only `_cardface.html` sets; `.card` is also worn by the ClinVar sections and the PGx gene
+  faces, so a face-only rule goes on `.cardface`.
+- **`nav_page` and `nav_search_landmark`** are set by a page template with `{% with %}` around
+  the nav include; they are not context keys, so parity has nothing to place.
+- **Not done:** no screen-reader session (NVDA, Narrator) was run; the audit checks markup.
+  *Done 2026-11-23:* the theme toggle now says its new state in a polite live region, every
+  table has a caption (ClinVar, HLA, PGx, the polygenic and card reliability tables, four on
+  the guide, one in the carrier scope), and the audit fails a table without one.
 
 ## Status lines as of 2026-11-22
 
 As of 2026-11-22, **M0-M14, M15.3, M15.4 and M15.6 are implemented; M15.1, the release
 gate's full run, is next**. The [project review](handoff.md#project-review-before-m151)'s scopes 1 and 2 are done.
-See [the M15.1 entry contract](handoff.md#next-open-step-m151-full-run),
+See [the M15.1 entry contract](#next-open-step-m151-full-run),
 [the M14.7 record](#accepted-m147-accessibility),
 [the M14.7 entry contract](#next-open-step-m147-accessibility),
 [the M14.6 record](#accepted-m146-impossibility-cards),

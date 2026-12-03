@@ -220,6 +220,10 @@ core.*
 *.ipynb_checkpoints/
 .ipynb_checkpoints/
 
+# Local repository dumps (e.g. gitingest default output), which can bundle fixtures or
+# local genotype files sitting in the working tree.
+/digest.txt
+
 # ---------------------------------------------------------------------
 # 5. DOWNLOADED REFERENCE DATA (size + license, not privacy)
 # ---------------------------------------------------------------------
@@ -241,10 +245,11 @@ core.*
 !/data/references/README.md
 
 /data/reference/
-# M7.1 full public-reference indexes and download prefix provenance are fetched/derived,
-# never vendored, including copies outside their normal reference directory.
+# M7.1 / v1.1 B4 full public-reference indexes and download prefix provenance are
+# fetched/derived, never vendored, including copies outside their normal reference directory.
 clinvar_lookup.sqlite*
 gnomad_frequencies.sqlite*
+gnomad_exome_coverage.sqlite*
 *.part.resume.json
 *.part.resume.json.tmp
 /refs/

@@ -26,9 +26,10 @@ engine (`src/genetics` is unchanged since M15.1):
   added the MIT [LICENSE](LICENSE) file.
 - **M15.8** tags `v1.0.0`.
 
-Post-v1 (`v1.1`) follow-ups recorded in [docs/handoff.md](docs/handoff.md#after-m151)
-(the four-module code-health split plus engine items F1, C4, and B4) are complete as of
-2026-12-03.
+Post-v1 (`v1.1.0`) follow-ups recorded in [docs/handoff.md](docs/handoff.md#after-m151)
+(the four-module code-health split, engine items F1, C4, and B4, the `gnomad_exomes_r2_1_coverage_grch37`
+lock record, and the B4/F1/C4 diff review) are complete as of 2026-12-03. No roadmap
+milestones remain open.
 
 ---
 
@@ -190,7 +191,7 @@ them are kept verbatim in [roadmap_history.md](docs/roadmap_history.md):
       vendored and that per-score PGS licences were honoured. Done 2026-11-22: all three
       hold; the Y tree was missing from the lock and is now recorded; seven of the ten
       unreviewed licences were read and confirmed, three with corrections. The repository
-      itself has no `LICENSE` file, which is the owner's to add. See
+      itself had no `LICENSE` file at the time (MIT `LICENSE` added at M15.7). See
       [the audit](docs/review_release_audits.md#m154-licences-closed-2026-11-22).
 - [x] **M15.5** **Calibration review** — the most important gate. Sample cards across all
       confidence tiers and check the stated confidence matches the actual evidence.

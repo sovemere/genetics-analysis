@@ -49,7 +49,8 @@ the dashboard and CLI:
   allele-sharing ranges, and sex-chromosome call patterns
 
 **Calibration and assay limits.** Low-confidence findings are flagged, never hidden. Rare
-SNP-chip calls (`AF < 0.001%`) are downgraded to `likely-artifact` with published
+SNP-chip calls (`AF < 0.001%`, including alternate SNVs absent from gnomAD exomes at
+well-covered autosomal sites) are downgraded to `likely-artifact` with published
 sequencing-confirmation benchmarks (Weedon et al. 2021: ~16% overall, ~4.2% for BRCA1/2) on
 the card face. What a consumer genotype array cannot determine (methylation/epigenetic age,
 somatic variants, copy-number/structural variants including SMN1/CYP2D6/RHD, Y-STRs, mtDNA
@@ -88,8 +89,9 @@ genetics refs status
 genetics refs fetch
 ```
 
-Reference downloads are large (for example, gnomAD r2.1.1 exomes is ~63 GB; gnomAD genomes
-is optional). Exact sizes, checksums, and licence terms are declared in
+Reference downloads are large (for example, gnomAD r2.1.1 exomes is ~63 GB plus the 1.69 GB
+r2.1 exomes coverage summary; gnomAD genomes is optional). Exact sizes, checksums, and licence
+terms are declared in
 [data/references/manifest.yaml](data/references/manifest.yaml) and pinned in
 `data/references/manifest.lock`. Sources whose licences require explicit acceptance (such as
 PharmGKB/CPIC or the optional HIBAG classifiers) are gated behind opt-in flags. See
