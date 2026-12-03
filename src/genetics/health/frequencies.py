@@ -1,8 +1,10 @@
 """Public gnomAD frequency index and conservative, allele-specific calibration.
 
 The index is built from the entire sites reference. Sample coordinates are queried
-in memory; no sample-selected cache is written into the reference tree. Missing,
-filtered, incompatible and conflicting records never imply an allele frequency of zero.
+in memory; no sample-selected cache is written into the reference tree. Uncovered,
+sex-chromosome, filtered, incompatible and conflicting records never imply an allele
+frequency of zero; an alternate SNV absent from the sites VCF at a well-covered
+autosomal exome site (gnomAD r2.1 ``over_20 >= 0.80``) confirms ``AC = 0``.
 """
 
 from __future__ import annotations
@@ -688,7 +690,11 @@ def calibrate(
     for locus in lookup.loci:
         locus_key = (locus["chrom"], locus["pos_grch37"])
         found = records.get(locus_key, [])
-        is_covered = use_coverage and locus_key in covered
+        is_covered = (
+            use_coverage
+            and locus["chrom"] in {c.value for c in Chrom if c.is_autosome}
+            and locus_key in covered
+        )
         entries = []
         for e in locus["records"]:
             enriched = {
@@ -770,11 +776,14 @@ def validate_calibration(raw: Mapping[str, Any]) -> None:
             or provenance["records"] <= 0
         ):
             raise ValueError
+        autosomes = {c.value for c in Chrom if c.is_autosome}
         actual_tiers: Counter[str] = Counter()
         for locus in base["loci"]:
             if with_coverage:
                 exome_covered = locus.pop("exome_covered")
                 if type(exome_covered) is not bool:
+                    raise ValueError
+                if exome_covered and locus.get("chrom") not in autosomes:
                     raise ValueError
             else:
                 if "exome_covered" in locus:

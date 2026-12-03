@@ -330,7 +330,8 @@ def validate_card(card: Mapping[str, Any], sample: Mapping[str, Any]) -> None:
             )
             # Bundles saved before review C4 scored carrier case-share / carrier-prevalence
             # proportions at their raw value instead of the neutral effect component.
-            legacy_carrier_match = (
+            matched = _same(record["confidence"], confidence_payload(result))
+            if not matched and not (
                 carrier_finding
                 and evidence is not None
                 and evidence.effect.measure is EffectMeasure.PROPORTION
@@ -344,9 +345,6 @@ def validate_card(card: Mapping[str, Any], sample: Mapping[str, Any]) -> None:
                         )
                     ),
                 )
-            )
-            if not _same(record["confidence"], confidence_payload(result)) and (
-                not legacy_carrier_match
             ):
                 raise ValueError
     except (ValueError, TypeError, KeyError, IndexError, AttributeError):

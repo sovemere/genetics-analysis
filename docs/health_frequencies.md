@@ -32,10 +32,14 @@ The index never becomes a sample-selected subset. Lookup/calibration snapshots b
 in private run bundles outside the repository.
 
 Only an exact, unique, biallelic A/C/G/T record with FILTER=PASS and usable AF, AC and
-positive AN supplies a confidence frequency. Missing entries, unmatched alleles,
-filtered entries, duplicate records and unresolved multiallelic/indel observations
-stay unknown. An absent record is never assigned zero. A reported zero with positive
-AN is a measured reference count and remains distinct from missing coverage.
+positive AN supplies a confidence frequency. Uncovered loci, unmatched alleles, filtered
+entries, duplicate records and unresolved multiallelic/indel observations stay unknown.
+Without the exome coverage index, an absent record is never assigned zero; when the
+coverage index is installed, an alternate SNV absent at a well-covered autosomal exome site
+confirms `AC = 0` (see
+[Absent alleles at well-covered exome sites](#absent-alleles-at-well-covered-exome-sites-v11-review-b4)
+below). A reported zero with positive AN is a measured reference count and remains distinct
+from missing coverage.
 
 For a ClinVar alternate, the screen selects its highest available frequency across
 global and named gnomAD populations, using AC/AN rather than rounded AF at the threshold.

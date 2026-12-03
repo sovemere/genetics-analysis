@@ -274,6 +274,37 @@ def test_contract_captures_python_packages_and_runtime_overrides(
     assert upgraded != base_key
 
 
+def test_java_home_directory_hashes_launcher_and_packages_keep_first_on_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review R3: in-place JRE swaps under JAVA_HOME and shadowed distributions are handled."""
+    import importlib.metadata
+    from types import SimpleNamespace
+
+    from genetics.run import parts as parts_mod
+
+    java_home = tmp_path / "jdk"
+    launcher = java_home / "bin" / "java"
+    launcher.parent.mkdir(parents=True)
+    launcher.write_bytes(b"jre-build-1")
+    monkeypatch.setenv("JAVA_HOME", str(java_home))
+    first = parts_mod._environment_overrides()["JAVA_HOME"]
+    assert first is not None and first["sha256"] is not None
+
+    launcher.write_bytes(b"jre-build-2")
+    second = parts_mod._environment_overrides()["JAVA_HOME"]
+    assert second is not None and second["sha256"] is not None
+    assert first["sha256"] != second["sha256"]
+
+    fake_dists = [
+        SimpleNamespace(name="Foo_Bar", version="2.0.0"),
+        SimpleNamespace(name="foo-bar", version="1.0.0"),  # shadowed later on sys.path
+        SimpleNamespace(name=None, version="0.0.0"),  # malformed metadata skipped
+    ]
+    monkeypatch.setattr(importlib.metadata, "distributions", lambda: fake_dists)
+    assert parts_mod._python_packages() == {"foo-bar": "2.0.0"}
+
+
 def test_parts_inside_the_checkout_are_refused() -> None:
     root = repo_root() / "build" / "run-parts"
     with pytest.raises(RunPartsError, match="outside the checkout"):

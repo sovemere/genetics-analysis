@@ -21,7 +21,7 @@ from genetics.health.frequencies import (
     select_frequencies,
 )
 from genetics.imputation.dosages import DosageRecord, parse_record
-from genetics.ingest.schema import CallStatus, GenotypeTable
+from genetics.ingest.schema import AUTOSOMES, CallStatus, GenotypeTable
 from genetics.paths import references_dir
 from genetics.pgx.catalog import TRACTABLE, Catalog, validate_record
 from genetics.pgx.sources import digest, object_field
@@ -114,7 +114,7 @@ def collect(
             "frequencies": (frequencies or {}).get((chrom, pos), []),
         }
         if covered_loci is not None:
-            entry["exome_covered"] = (chrom, pos) in covered_loci
+            entry["exome_covered"] = chrom in AUTOSOMES and (chrom, pos) in covered_loci
         result.append(entry)
     return result
 
@@ -655,7 +655,10 @@ def validate(raw: Mapping[str, Any]) -> None:
                 or type(r["pos_grch37"]) is not int
                 or (
                     raw["schema_version"] >= COVERAGE_VERSION
-                    and type(r["exome_covered"]) is not bool
+                    and (
+                        type(r["exome_covered"]) is not bool
+                        or (r["exome_covered"] and r["chrom"] not in AUTOSOMES)
+                    )
                 )
             ):
                 raise ValueError

@@ -20,6 +20,7 @@ import math
 import os
 import re
 import sqlite3
+import zlib
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
@@ -142,10 +143,10 @@ def _iter_covered_intervals(
                 chrom_text = fields[0]
                 if chrom_text not in _VALID_CHROMS:
                     raise CoverageError("gnomAD coverage summary has an invalid chromosome")
-                try:
-                    pos = int(fields[1])
-                except ValueError:
-                    raise CoverageError("gnomAD coverage summary has an invalid position") from None
+                pos_text = fields[1]
+                if not pos_text.isascii() or not pos_text.isdigit():
+                    raise CoverageError("gnomAD coverage summary has an invalid position")
+                pos = int(pos_text)
                 if pos <= 0 or pos > 2**32 - 1:
                     raise CoverageError("gnomAD coverage summary position is out of range")
 
@@ -175,7 +176,7 @@ def _iter_covered_intervals(
                         run_chrom = chrom_text
                         run_start = pos
                         run_end = pos
-    except (OSError, EOFError, UnicodeError) as exc:
+    except (OSError, EOFError, UnicodeError, zlib.error) as exc:
         raise CoverageError("gnomAD coverage summary could not be read") from exc
 
     if rows == 0:
@@ -208,10 +209,19 @@ def validate_coverage_provenance(provenance: Any) -> None:
         or provenance["intervals"] < 0
         or type(provenance["covered_bases"]) is not int
         or provenance["covered_bases"] < 0
+        or provenance["covered_bases"] > provenance["records"]
         or type(provenance["max_interval_length"]) is not int
         or provenance["max_interval_length"] < 0
     ):
         raise CoverageError("Saved gnomAD coverage provenance is malformed")
+    intervals = provenance["intervals"]
+    covered_bases = provenance["covered_bases"]
+    max_len = provenance["max_interval_length"]
+    if intervals == 0:
+        if covered_bases != 0 or max_len != 0:
+            raise CoverageError("Saved gnomAD coverage provenance is inconsistent")
+    elif covered_bases < intervals or max_len > covered_bases - intervals:
+        raise CoverageError("Saved gnomAD coverage provenance is inconsistent")
 
 
 @dataclass(frozen=True)
@@ -228,7 +238,13 @@ class CoverageIndex:
         try:
             provenance_path = sidecar or path.with_name(path.name + ".provenance.json")
             saved = json.loads(provenance_path.read_text(encoding="utf-8"))
-            if not isinstance(saved, dict) or not isinstance(saved.get("provenance"), dict):
+            if (
+                not isinstance(saved, dict)
+                or set(saved) != {"provenance", "index_sha256"}
+                or not isinstance(saved.get("provenance"), dict)
+                or not isinstance(saved.get("index_sha256"), str)
+                or not re.fullmatch(r"[0-9a-f]{64}", saved["index_sha256"])
+            ):
                 raise ValueError
             provenance = saved["provenance"]
             validate_coverage_provenance(provenance)

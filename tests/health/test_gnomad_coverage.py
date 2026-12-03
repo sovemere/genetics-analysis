@@ -40,6 +40,7 @@ from genetics.health.gnomad_coverage import (
     MIN_OVER_20_FRACTION,
     CoverageError,
     CoverageIndex,
+    validate_coverage_provenance,
 )
 from genetics.ingest.keys import MergeTable
 from genetics.ingest.schema import NORMALIZED_SCHEMA, GenotypeTable
@@ -205,6 +206,16 @@ def test_coverage_lookup_never_modifies_public_reference_cache(tmp_path: Path) -
         (
             "\t".join(COVERAGE_HEADER) + "\n" + _cov_row("1", 100, 1.5) + "\n",
             "outside \\[0, 1\\]",
+        ),
+        (
+            "\t".join(COVERAGE_HEADER)
+            + "\n1\t+100\t40.0\t38\t0.9\t0.9\t0.9\t0.9\t0.9\t0.8\t0.6\t0.2\t0.0\n",
+            "invalid position",
+        ),
+        (
+            "\t".join(COVERAGE_HEADER)
+            + "\n1\t1_000\t40.0\t38\t0.9\t0.9\t0.9\t0.9\t0.9\t0.8\t0.6\t0.2\t0.0\n",
+            "invalid position",
         ),
     ],
 )
@@ -481,3 +492,105 @@ def test_card_observations_use_covered_absence_for_carrier_alt_and_ref() -> None
     # Confirm reliability directly refuses covered inference on an indel.
     indel_entry = {"status": "alternate_observed", "ref": "AT", "alts": ["A"], "info": {}}
     assert reliability(indel_entry, [], covered=True)["tier"] == "unknown"
+
+
+def test_sex_chromosome_loci_cannot_be_marked_exome_covered(tmp_path: Path) -> None:
+    """Review R1: autosomal-only exome coverage is enforced on write and on read."""
+    sites_index = _write_sites_vcf(
+        tmp_path, ["7\t100\t.\tA\tG\t.\tPASS\tAC=10;AN=200000;AF=0.00005;nhomalt=0"]
+    )
+    cov_index = _build_cov(tmp_path, [_cov_row("7", 100, 0.95)])
+
+    clinvar_vcf = tmp_path / "clinvar-x.vcf.gz"
+    with gzip.open(clinvar_vcf, "wt", encoding="utf-8") as handle:
+        handle.write(
+            "\n".join(
+                [
+                    "##fileformat=VCFv4.1",
+                    "##fileDate=2026-01-01",
+                    "##reference=GRCh37",
+                    "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO",
+                    "X\t500\t201\tA\tG\t.\t.\tCLNSIG=Pathogenic",
+                ]
+            )
+            + "\n"
+        )
+    clinvar_index = ClinVarIndex.build(
+        clinvar_vcf, output=tmp_path / "clinvar-x.sqlite", version="2026-01-01"
+    )
+    a1, a2 = "A", "G"
+    sample = GenotypeTable(
+        pl.DataFrame(
+            [
+                {
+                    "rsid": "rs500",
+                    "chrom": "X",
+                    "pos_grch37": 500,
+                    "a1": a1,
+                    "a2": a2,
+                    "genotype": a1 + a2,
+                    "call_status": "called",
+                }
+            ],
+            schema=NORMALIZED_SCHEMA,
+        ),
+        vendor="synthetic",
+    )
+    lookup = clinvar_index.lookup(sample)
+
+    # Even if a caller injects ("X", 500) in covered_loci, calibrate keeps X uncovered.
+    calibrated = calibrate(
+        lookup,
+        index=sites_index,
+        records={},
+        coverage_index=cov_index,
+        covered_loci=frozenset({("X", 500)}),
+    ).to_dict()
+    assert calibrated["loci"][0]["exome_covered"] is False
+    assert calibrated["loci"][0]["records"][0]["reliability"]["tier"] == "unknown"
+    validate_calibration(calibrated)
+
+    # _covered_card_refs also ignores non-autosomes.
+    assert (
+        _covered_card_refs(KnowledgePack((), Path("synthetic")), lookup, frozenset({("X", 500)}))
+        == {}
+    )
+
+    # A tampered saved ClinVar snapshot claiming exome_covered=True on X is refused.
+    tampered = copy.deepcopy(calibrated)
+    tampered["loci"][0]["exome_covered"] = True
+    tampered["loci"][0]["records"][0]["reliability"] = reliability(
+        lookup.loci[0]["records"][0], [], covered=True
+    )
+    tampered["frequency_reference"]["counts"]["likely-artifact"] = 1
+    tampered["frequency_reference"]["counts"]["unknown"] = 0
+    with pytest.raises(FrequencyError):
+        validate_calibration(tampered)
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"intervals": 0, "covered_bases": 1, "max_interval_length": 0},
+        {"intervals": 0, "covered_bases": 0, "max_interval_length": 1},
+        {"intervals": 2, "covered_bases": 1, "max_interval_length": 0},
+        {"records": 5, "intervals": 1, "covered_bases": 6, "max_interval_length": 5},
+        {"records": 10, "intervals": 2, "covered_bases": 5, "max_interval_length": 4},
+    ],
+)
+def test_coverage_provenance_rejects_inconsistent_counts(
+    tmp_path: Path, overrides: dict[str, int]
+) -> None:
+    """Review R2: provenance counts must satisfy basic interval-count invariants."""
+    index = _build_cov(tmp_path, [_cov_row("7", 100, 0.9), _cov_row("7", 101, 0.9)])
+    bad = {**index.provenance, **overrides}
+    with pytest.raises(CoverageError):
+        validate_coverage_provenance(bad)
+
+    # Extra keys in the provenance sidecar are also rejected on open().
+    sidecar = index.path.with_name(index.path.name + ".provenance.json")
+    payload = json.loads(sidecar.read_text(encoding="utf-8"))
+    payload["unexpected"] = True
+    sidecar.write_text(json.dumps(payload), encoding="utf-8")
+    with pytest.raises(CoverageError):
+        CoverageIndex.open(index.path, expected={})

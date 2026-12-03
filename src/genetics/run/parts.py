@@ -33,6 +33,7 @@ import io
 import json
 import os
 import platform
+import re
 import shutil
 import uuid
 import zlib
@@ -100,13 +101,32 @@ def _file_sha256(path: Path) -> str:
 
 
 def _python_packages() -> dict[str, str]:
-    """Installed Python distributions and versions in this environment (F1)."""
+    """Installed Python distributions and versions in this environment (F1).
+
+    Uses PEP 503 canonical names and ``setdefault`` so the active distribution first on
+    ``sys.path`` wins over any shadowed copy later on the path.
+    """
     packages: dict[str, str] = {}
     for dist in importlib.metadata.distributions():
-        name = dist.name.strip().lower()
+        raw_name = getattr(dist, "name", None)
+        if not isinstance(raw_name, str):
+            continue
+        name = re.sub(r"[-_.]+", "-", raw_name.strip()).lower()
         if name:
-            packages[name] = dist.version
+            packages.setdefault(name, dist.version)
     return dict(sorted(packages.items()))
+
+
+def _override_target(name: str, path: Path) -> Path | None:
+    """Resolve the file to hash for a tool/runtime override, if one exists on disk."""
+    if path.is_file():
+        return path
+    if name == "JAVA_HOME" and path.is_dir():
+        for binary in ("java.exe", "java"):
+            candidate = path / "bin" / binary
+            if candidate.is_file():
+                return candidate
+    return None
 
 
 def _environment_overrides() -> dict[str, dict[str, str | None] | None]:
@@ -120,7 +140,8 @@ def _environment_overrides() -> dict[str, dict[str, str | None] | None]:
             continue
         path = Path(text)
         try:
-            digest = _file_sha256(path) if path.is_file() else None
+            target = _override_target(name, path)
+            digest = _file_sha256(target) if target is not None else None
         except OSError:
             digest = None
         overrides[name] = {"value": text, "sha256": digest}

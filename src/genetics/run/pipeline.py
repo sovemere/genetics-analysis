@@ -216,10 +216,11 @@ def _covered_card_refs(
     all records at a locus agree on one single base, or a carrier card's non-pathogenic
     forward-strand allele when consistent with ClinVar.
     """
+    autosomes = {c.value for c in Chrom if c.is_autosome}
     clinvar_refs: dict[tuple[str, int], set[str]] = {}
     for locus in clinvar.loci:
         key = (locus["chrom"], locus["pos_grch37"])
-        if key not in covered_loci:
+        if key not in covered_loci or locus["chrom"] not in autosomes:
             continue
         for entry in locus["records"]:
             ref = entry.get("ref")
@@ -233,7 +234,7 @@ def _covered_card_refs(
             continue
         variant = card.match.variant.key
         key = (variant.chrom.value, variant.pos_grch37)
-        if key not in covered_loci or len(variant.alleles) != 2:
+        if key not in covered_loci or not variant.chrom.is_autosome or len(variant.alleles) != 2:
             continue
         non_pathogenic = next(
             (a for a in variant.alleles if a != card.carrier.pathogenic_allele), None

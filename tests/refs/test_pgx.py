@@ -424,6 +424,27 @@ def test_well_covered_absent_pgx_site_enters_likely_artifact_at_schema_3(
     with pytest.raises(calling.CallingError):
         calling.validate(tampered)
 
+    # Review R1: non-autosome (X, e.g. G6PD) is never marked exome_covered, and tampering fails.
+    g6pd_raw = deepcopy(frozen)
+    gene_reference(g6pd_raw, "G6PD", chrom="X")
+    g6pd_ref = refresh_call_reference(g6pd_raw)
+    g6pd_table = sample_table([(101, "A", "G", "called")], chrom="X")
+    with_x = calling.call(
+        g6pd_ref,
+        g6pd_table,
+        sex=InferredSex.FEMALE,
+        frequencies={},
+        covered_loci=frozenset({("X", 101)}),
+    ).to_dict()
+    saved_x = next(o for o in with_x["observations"] if (o["chrom"], o["pos_grch37"]) == ("X", 101))
+    assert saved_x["exome_covered"] is False
+    tampered_x = deepcopy(with_x)
+    for obs in tampered_x["observations"]:
+        if (obs["chrom"], obs["pos_grch37"]) == ("X", 101):
+            obs["exome_covered"] = True
+    with pytest.raises(calling.CallingError):
+        calling.validate(tampered_x)
+
 
 @pytest.mark.parametrize(
     "mutation",
