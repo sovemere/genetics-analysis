@@ -215,6 +215,34 @@
       "opt_in_required": false,
       "version": "r2.1.1"
     },
+    "gnomad_exomes_r2_1_coverage_grch37": {
+      "files": {
+        "gnomad.exomes.coverage.summary.tsv.bgz": {
+          "first_seen": "2026-12-03",
+          "sha256": "8fe82dba142d11efa42c63876c0f0bf6d44c1b569f52de5135bbdb8fa50755cd",
+          "size_bytes": 1688344712,
+          "url": "https://storage.googleapis.com/gcp-public-data--gnomad/release/2.1/coverage/exomes/gnomad.exomes.coverage.summary.tsv.bgz"
+        }
+      },
+      "license": {
+        "attribution_required": false,
+        "authoritative": true,
+        "commercial_ok": true,
+        "derivative_ok": true,
+        "id": "LicenseRef-gnomAD-Open-Access",
+        "name": "gnomAD open access (Broad Institute)",
+        "redistribution_ok": true,
+        "review_status": "confirmed",
+        "share_alike": false,
+        "standing": "permissive",
+        "terms_url": "https://gnomad.broadinstitute.org/policies"
+      },
+      "manual_step_pending": false,
+      "obligations": [],
+      "opt_in_granted": false,
+      "opt_in_required": false,
+      "version": "r2.1"
+    },
     "hapmap_genetic_maps_grch37": {
       "files": {
         "plink.GRCh37.map.zip": {
