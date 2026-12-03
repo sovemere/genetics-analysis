@@ -28,16 +28,18 @@ from __future__ import annotations
 import contextlib
 import gzip
 import hashlib
+import importlib.metadata
 import io
 import json
 import os
+import platform
 import shutil
 import uuid
 import zlib
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import IO, Any, ClassVar
+from typing import IO, Any, ClassVar, Final
 
 import genetics
 from genetics.engine.cards import KnowledgePack
@@ -52,6 +54,7 @@ from genetics.run.bundle import _tool_provenance, knowledge_provenance
 from genetics.run.checks import engine_sha256
 
 __all__ = [
+    "ENVIRONMENT_OVERRIDES",
     "SCHEMA_VERSION",
     "RunParts",
     "RunPartsError",
@@ -59,7 +62,12 @@ __all__ = [
     "engine_sha256",
 ]
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
+ENVIRONMENT_OVERRIDES: Final[tuple[str, ...]] = (
+    "GENETICS_BEAGLE_JAR",
+    "GENETICS_RSCRIPT",
+    "JAVA_HOME",
+)
 CONTRACT_NAME = "contract.run.json"
 JOURNAL_NAME = "parts.run.json"
 IMPUTATION_NAME = "imputation.run.json"
@@ -91,6 +99,34 @@ def _file_sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
+def _python_packages() -> dict[str, str]:
+    """Installed Python distributions and versions in this environment (F1)."""
+    packages: dict[str, str] = {}
+    for dist in importlib.metadata.distributions():
+        name = dist.name.strip().lower()
+        if name:
+            packages[name] = dist.version
+    return dict(sorted(packages.items()))
+
+
+def _environment_overrides() -> dict[str, dict[str, str | None] | None]:
+    """Tool/runtime overrides outside ``tools/installed.json`` (F1)."""
+    overrides: dict[str, dict[str, str | None] | None] = {}
+    for name in ENVIRONMENT_OVERRIDES:
+        raw = os.environ.get(name)
+        text = raw.strip() if raw is not None else ""
+        if not text:
+            overrides[name] = None
+            continue
+        path = Path(text)
+        try:
+            digest = _file_sha256(path) if path.is_file() else None
+        except OSError:
+            digest = None
+        overrides[name] = {"value": text, "sha256": digest}
+    return overrides
+
+
 def contract(
     input_path: Path,
     *,
@@ -98,7 +134,7 @@ def contract(
     no_impute: bool,
     options: Mapping[str, Any],
 ) -> dict[str, Any]:
-    """What every saved part depends on: digests, versions and options, no genotype.
+    """What every saved part depends on: digests, versions, runtime environment and options.
 
     ``options`` holds the run's remaining choices, such as the HLA classifier request.
     """
@@ -110,6 +146,11 @@ def contract(
         "knowledge_sha256": knowledge_provenance(pack)["digest"],
         "references_lock_sha256": _file_sha256(lock) if lock.is_file() else None,
         "tools": _tool_provenance(tools_dir()),
+        "environment": {
+            "python": platform.python_version(),
+            "packages": _python_packages(),
+            "overrides": _environment_overrides(),
+        },
         "no_impute": no_impute,
         "options": dict(options),
     }

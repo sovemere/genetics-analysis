@@ -119,11 +119,11 @@ ancestry record, which includes the 1000 Genomes placement. Every skip found in 
 read paths skips a file or directory, never a card; the dashboard's tier filter is opt-in,
 empty by default, and drops unknown values rather than obeying them.
 
-- **F1, P3, recorded, after M15.1:** the contract does not name the installed Python
-  dependencies or the `GENETICS_BEAGLE_JAR`, `GENETICS_RSCRIPT` and `JAVA_HOME` overrides.
-  A reused part keeps its own provenance, so the bundle stays truthful, but a resume across
-  such a change mixes tool builds between parts. The run sheet now says to keep them fixed
-  between sessions (item H).
+- **F1, P3, fixed 2026-12-03 (v1.1):** the contract (`run/parts.py`, schema 2) now records the
+  Python version, every installed Python distribution and version, and the
+  `GENETICS_BEAGLE_JAR`, `GENETICS_RSCRIPT` and `JAVA_HOME` overrides (with file SHA-256 when
+  an override names a file), so resuming across a dependency or tool-override change cannot
+  mix builds between parts. Held by `test_contract_captures_python_packages_and_runtime_overrides`.
 
 ### A. Pipeline seams (closed 2026-11-21)
 

@@ -217,6 +217,63 @@ def test_parts_are_reused_only_under_the_same_contract(export: Path, tmp_path: P
     assert len({key, *(RunParts.open(v, root=root).key for v in variants)}) == 4
 
 
+def test_contract_captures_python_packages_and_runtime_overrides(
+    export: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """F1: changing installed dependencies or tool env overrides invalidates saved parts."""
+    from genetics.run import parts as parts_mod
+
+    pack = KnowledgePack.load(PACK)
+    for var in parts_mod.ENVIRONMENT_OVERRIDES:
+        monkeypatch.delenv(var, raising=False)
+
+    root = tmp_path / "parts"
+    base = contract(export, pack=pack, no_impute=False, options={})
+    base_key = RunParts.open(base, root=root).key
+    assert "polars" in base["environment"]["packages"]
+    assert all(base["environment"]["overrides"][v] is None for v in parts_mod.ENVIRONMENT_OVERRIDES)
+    assert_no_genotype(json.dumps(base))
+
+    # Whitespace-only overrides match unset.
+    monkeypatch.setenv("JAVA_HOME", "   ")
+    assert (
+        RunParts.open(contract(export, pack=pack, no_impute=False, options={}), root=root).key
+        == base_key
+    )
+    monkeypatch.delenv("JAVA_HOME", raising=False)
+
+    # Each override env var produces a distinct contract key.
+    keys = {base_key}
+    for var in parts_mod.ENVIRONMENT_OVERRIDES:
+        with monkeypatch.context() as patch:
+            patch.setenv(var, str(tmp_path / f"override-{var}"))
+            keys.add(
+                RunParts.open(
+                    contract(export, pack=pack, no_impute=False, options={}), root=root
+                ).key
+            )
+    assert len(keys) == 1 + len(parts_mod.ENVIRONMENT_OVERRIDES)
+
+    # Replacing an override file in place also changes its digest and contract key.
+    jar = tmp_path / "beagle.jar"
+    jar.write_bytes(b"beagle-v1")
+    monkeypatch.setenv("GENETICS_BEAGLE_JAR", str(jar))
+    jar_v1 = RunParts.open(contract(export, pack=pack, no_impute=False, options={}), root=root).key
+    jar.write_bytes(b"beagle-v2")
+    jar_v2 = RunParts.open(contract(export, pack=pack, no_impute=False, options={}), root=root).key
+    assert jar_v1 != jar_v2
+    monkeypatch.delenv("GENETICS_BEAGLE_JAR", raising=False)
+
+    # Upgrading an installed Python dependency changes the contract key.
+    packages = dict(base["environment"]["packages"])
+    packages["polars"] = packages["polars"] + ".99"
+    monkeypatch.setattr(parts_mod, "_python_packages", lambda: packages)
+    upgraded = RunParts.open(
+        contract(export, pack=pack, no_impute=False, options={}), root=root
+    ).key
+    assert upgraded != base_key
+
+
 def test_parts_inside_the_checkout_are_refused() -> None:
     root = repo_root() / "build" / "run-parts"
     with pytest.raises(RunPartsError, match="outside the checkout"):
