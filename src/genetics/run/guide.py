@@ -34,6 +34,7 @@ from genetics.engine.confidence import (
     COMMON_FREQUENCY_SCORE,
     EVIDENCE_SCORES,
     FREQUENCY_SCORES,
+    NEUTRAL_EFFECT_SCORE,
     QUALITY_CEILINGS,
     RARE_CALL_FREQUENCY_CEILING,
     REPLICATION_SCORES,
@@ -390,6 +391,11 @@ def _confidence(rules: list[dict[str, Any]]) -> dict[str, Any]:
             "with a saved ancestry comparison), and every HLA card, takes no ancestry "
             "ceiling once the match is known: the match enters the score instead. While it "
             f"is unknown, the cap at {unknown} applies as for any card.",
+            "On a recessive carrier card whose published proportion is a case share or "
+            "carrier prevalence rather than an effect on the carrier, the effect component "
+            f"is held at the neutral {NEUTRAL_EFFECT_SCORE:g} instead of scoring a rarer "
+            "disease allele as a weaker variant. Rarity still enters through the allele "
+            "frequency component and its ceiling.",
             "An HLA card also takes its weakest classifier call's ceiling: the quality bounds "
             f"({quality}) applied to the call's posterior, and the bounds {share} applied to "
             "its marker coverage and to the classifier's ancestry match.",

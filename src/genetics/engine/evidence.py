@@ -572,6 +572,7 @@ def assemble_card(
         and observed.imputation_quality is None,
         ancestry_match=observed.ancestry_match,
         variant_ancestry=comparison is not None,
+        carrier_finding=card.carrier is not None,
     )
     template_values = _template_values(card, match, confidence, confidence_frequency, comparison)
     computed_caveats = match.caveats

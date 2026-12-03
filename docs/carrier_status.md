@@ -103,14 +103,15 @@ context says which of two published quantities it is:
   that is what the literature reports for it (Ojodu 2014 for HbS, Scott 2010 for the
   Ashkenazi-panel alleles).
 
-Neither is a risk for the carrier, and both contexts say so. The calculator scores a
-proportion at its own value, so the effect component spans the panel's published range:
-0.0049 for Tay-Sachs IVS12+1G>C, 0.0731 for HbS, 0.222 for PAH R408W and 0.798 for MCAD
-K304E. It measures how much of the disease, or of the screened population, the allele
-accounts for, not how consequential or reliable one copy is; source tier, replication and
-measurement reliability carry the rest. No calculator change was made. The scoped rare-call PPV (M7.3) applies automatically, as on
-every interpretation card; no carrier allele's maximum gnomAD population frequency falls
-below the 0.001% band.
+Neither is a risk for the carrier, and both contexts say so. Since review C4 (v1.1), a
+`proportion` on a carrier card receives the neutral effect component (`NEUTRAL_EFFECT_SCORE`,
+0.5) rather than scoring its raw allele share or carrier prevalence as an effect size: a
+pathogenic CFTR or PAH allele's pathogenicity does not depend on what fraction of patient
+chromosomes it accounts for. Penetrance on a carrier card (HFE C282Y homozygotes) still
+scores its published penetrance, and rarity still enters through the population allele
+frequency component and the §4.1 rare-call ceiling. The scoped rare-call PPV (M7.3) applies
+automatically, as on every interpretation card; no carrier allele's maximum gnomAD population
+frequency falls below the 0.001% band.
 
 ### Absolute context
 

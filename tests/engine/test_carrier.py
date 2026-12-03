@@ -585,3 +585,120 @@ def test_cards_carriers_cli_lists_the_panel(pack: KnowledgePack) -> None:
     assert "16 typed marker(s) across 9 condition(s)" in text.stdout
     assert "rs334" in text.stdout and "outside this panel" in text.stdout
     assert text.stdout.count("strand-symmetric: homozygotes not oriented") == 4
+
+
+def test_reproductive_carrier_cards_do_not_penalize_allele_share_as_effect(
+    pack: KnowledgePack, sample_qc: QCReport, tmp_path: Path
+) -> None:
+    """Review C4: carrier cards score case shares / prevalences neutrally, preserving 4.1."""
+    from genetics.ancestry.card_match import sample_context, validate_card
+    from genetics.engine.confidence import (
+        NEUTRAL_EFFECT_SCORE,
+        CallSource,
+        calculate_confidence,
+    )
+    from genetics.engine.evidence import ObservationEvidence, PopulationFrequency
+    from genetics.engine.serialization import confidence_payload
+    from genetics.run.explain import Basis, explain_confidence
+
+    sample = sample_context({"status": "placed", "population": "CEU", "region": "EUR"})
+
+    def assemble_with_freq(card_id: str, copies: int, af: float) -> AssembledCard:
+        card = pack.by_id(card_id)
+        assert card is not None and card.match is not None and card.carrier is not None
+        pair = _pair(card, copies)
+        alleles = card.match.variant.key.alleles
+        pathogenic = card.carrier.pathogenic_allele
+        other = next(a for a in alleles if a != pathogenic)
+        single = KnowledgePack((card,), Path("synthetic-memory"))
+        match = match_pack(single, _table(card, pair), merges=MergeTable.empty())[0]
+        obs = ObservationEvidence(
+            call_source=CallSource.DIRECT,
+            frequencies=(
+                PopulationFrequency(pathogenic, af, "EUR", "synthetic"),
+                PopulationFrequency(other, round(1.0 - af, 6), "EUR", "synthetic"),
+            ),
+            ancestry_context=sample,
+        )
+        return assemble_card(card, match, obs)
+
+    cftr_ids = [
+        "cftr_g542x_carrier",
+        "cftr_w1282x_carrier",
+        "cftr_g551d_carrier",
+        "cftr_621_1g_t_carrier",
+        "cftr_n1303k_carrier",
+        "cftr_r553x_carrier",
+    ]
+    cftr_results = [assemble_with_freq(cid, 1, 0.05) for cid in cftr_ids]
+    assert all(r.confidence is not None for r in cftr_results)
+    assert all(
+        r.confidence is not None and r.confidence.inputs.effect_score == NEUTRAL_EFFECT_SCORE
+        for r in cftr_results
+    )
+    assert len({r.confidence.score for r in cftr_results if r.confidence is not None}) == 1
+    assert all(
+        r.confidence is not None and r.confidence.tier is ConfidenceTier.WELL_ESTABLISHED
+        for r in cftr_results
+    )
+
+    # ACADM (functional) no longer outscores ACMG clinical-guideline CFTR or expert-curated PAH.
+    pah = assemble_with_freq("pah_r261q_carrier", 1, 0.05)
+    acadm = assemble_with_freq("acadm_k304e_carrier", 1, 0.05)
+    first_cftr = cftr_results[0].confidence
+    assert first_cftr is not None and pah.confidence is not None and acadm.confidence is not None
+    assert first_cftr.score > pah.confidence.score > acadm.confidence.score
+
+    # HFE C282Y uses penetrance (0.284), not case-share proportion, so it keeps 0.284.
+    hfe = assemble_with_freq("hfe_c282y_iron_overload", 2, 0.05)
+    assert hfe.confidence is not None
+    assert hfe.confidence.inputs.effect_score == 0.284
+
+    # Rare chip call on CFTR G542X still hits likely-artifact with empirical PPV.
+    rare = assemble_with_freq("cftr_g542x_carrier", 1, 0.000005)
+    assert rare.confidence is not None
+    assert rare.confidence.tier is ConfidenceTier.LIKELY_ARTIFACT
+    assert rare.confidence.empirical_ppv is not None
+
+    # Bundle validation accepts both post-C4 cards and pre-C4 saved cards, and refuses tampering.
+    post_payload = _card_payload(cftr_results[0])
+    validate_card(post_payload, sample)
+
+    g542x = pack.by_id("cftr_g542x_carrier")
+    assert g542x is not None
+    pre_c4_confidence = calculate_confidence(
+        g542x.evidence,
+        population_allele_frequency=0.05,
+        call_source=CallSource.DIRECT,
+        ancestry_match=1.0,
+        variant_ancestry=True,
+        carrier_finding=False,
+    )
+    pre_payload = {**post_payload, "confidence": confidence_payload(pre_c4_confidence)}
+    validate_card(pre_payload, sample)
+
+    tampered = {
+        **post_payload,
+        "confidence": {
+            **post_payload["confidence"],
+            "inputs": {**post_payload["confidence"]["inputs"], "effect_score": 0.99},
+        },
+    }
+    with pytest.raises(ValueError, match="Invalid or inconsistent"):
+        validate_card(tampered, sample)
+
+    # Full bundle round-trip and confidence explainer reproduce the new carrier card cleanly.
+    g542x_no_anc = _assemble(g542x, _pair(g542x, 1))
+    assert g542x_no_anc.confidence is not None
+    assert g542x_no_anc.confidence.inputs.effect_score == NEUTRAL_EFFECT_SCORE
+    bundle_dir = _write(
+        KnowledgePack((g542x,), pack.source_dir),
+        (g542x_no_anc,),
+        sample_qc,
+        tmp_path / "runs",
+    )
+    bundle = read_bundle(bundle_dir)
+    explained = explain_confidence(bundle.cards[0])
+    assert explained["basis"] == Basis.CEILING.value
+    assert explained["replay"]["matches"] is True
+    assert explained["tier"] == ConfidenceTier.MODERATE.value

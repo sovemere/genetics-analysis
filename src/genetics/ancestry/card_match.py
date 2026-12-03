@@ -221,6 +221,7 @@ def display(text: str, comparison: Mapping[str, Any] | None) -> str:
 
 def validate_card(card: Mapping[str, Any], sample: Mapping[str, Any]) -> None:
     """Validate new snapshots from frozen evidence, without current references or packs."""
+    from genetics.engine.cards import EffectMeasure
     from genetics.engine.confidence import CallSource, calculate_confidence
     from genetics.engine.evidence import (
         ObservationEvidence,
@@ -312,17 +313,41 @@ def validate_card(card: Mapping[str, Any], sample: Mapping[str, Any]) -> None:
                 None if frequency is None else frequency_payload(frequency)
             ):
                 raise ValueError
+            carrier_finding = card.get("carrier") is not None
+            confidence_args: dict[str, Any] = {
+                "population_allele_frequency": None if frequency is None else frequency.frequency,
+                "call_source": observation.call_source,
+                "imputation_quality": observation.imputation_quality,
+                "imputation_quality_unknown": observation.call_source is CallSource.IMPUTED
+                and observation.imputation_quality is None,
+                "ancestry_match": numeric,
+                "variant_ancestry": True,
+            }
             result = calculate_confidence(
                 evidence,
-                population_allele_frequency=None if frequency is None else frequency.frequency,
-                call_source=observation.call_source,
-                imputation_quality=observation.imputation_quality,
-                imputation_quality_unknown=observation.call_source is CallSource.IMPUTED
-                and observation.imputation_quality is None,
-                ancestry_match=numeric,
-                variant_ancestry=True,
+                **confidence_args,
+                carrier_finding=carrier_finding,
             )
-            if not _same(record["confidence"], confidence_payload(result)):
+            # Bundles saved before review C4 scored carrier case-share / carrier-prevalence
+            # proportions at their raw value instead of the neutral effect component.
+            legacy_carrier_match = (
+                carrier_finding
+                and evidence is not None
+                and evidence.effect.measure is EffectMeasure.PROPORTION
+                and _same(
+                    record["confidence"],
+                    confidence_payload(
+                        calculate_confidence(
+                            evidence,
+                            **confidence_args,
+                            carrier_finding=False,
+                        )
+                    ),
+                )
+            )
+            if not _same(record["confidence"], confidence_payload(result)) and (
+                not legacy_carrier_match
+            ):
                 raise ValueError
     except (ValueError, TypeError, KeyError, IndexError, AttributeError):
         raise ValueError("Invalid or inconsistent saved card ancestry comparison") from None

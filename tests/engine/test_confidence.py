@@ -20,6 +20,7 @@ from genetics.engine.cards import (
     Replication,
 )
 from genetics.engine.confidence import (
+    NEUTRAL_EFFECT_SCORE,
     RARE_CALL_EMPIRICAL_PPV,
     RARE_CALL_FREQUENCY_CEILING,
     CallSource,
@@ -439,3 +440,92 @@ def test_variant_membership_does_not_apply_prs_transfer_ceiling() -> None:
     assert variant.tier is ConfidenceTier.WELL_ESTABLISHED
     assert variant.inputs.ancestry_match == 0.0 and variant.inputs.ancestry_score == 0.0
     assert legacy.tier is ConfidenceTier.LIMITED
+
+
+def test_carrier_proportion_uses_neutral_effect_score_without_weakening_rarity_gate() -> None:
+    """Review C4: carrier case shares / prevalences are not effect sizes on the carrier."""
+    small_share = _evidence(
+        tier=EvidenceTier.CLINICAL_GUIDELINE,
+        measure=EffectMeasure.PROPORTION,
+        value=0.0087,
+    )
+    large_share = _evidence(
+        tier=EvidenceTier.CLINICAL_GUIDELINE,
+        measure=EffectMeasure.PROPORTION,
+        value=0.798,
+    )
+    common_small = calculate_confidence(
+        small_share,
+        population_allele_frequency=0.05,
+        call_source=CallSource.DIRECT,
+        ancestry_match=1.0,
+        variant_ancestry=True,
+        carrier_finding=True,
+    )
+    common_large = calculate_confidence(
+        large_share,
+        population_allele_frequency=0.05,
+        call_source=CallSource.DIRECT,
+        ancestry_match=1.0,
+        variant_ancestry=True,
+        carrier_finding=True,
+    )
+    assert common_small.inputs.effect_score == NEUTRAL_EFFECT_SCORE == 0.5
+    assert common_large.inputs.effect_score == NEUTRAL_EFFECT_SCORE == 0.5
+    assert common_small.score == common_large.score
+    assert common_small.tier is ConfidenceTier.WELL_ESTABLISHED
+
+    # Non-carrier proportion keeps its raw value, and carrier penetrance keeps its raw value.
+    non_carrier = calculate_confidence(
+        small_share,
+        population_allele_frequency=0.05,
+        call_source=CallSource.DIRECT,
+        ancestry_match=1.0,
+        variant_ancestry=True,
+        carrier_finding=False,
+    )
+    assert non_carrier.inputs.effect_score == 0.0087
+    penetrance = calculate_confidence(
+        _evidence(
+            tier=EvidenceTier.FUNCTIONAL,
+            measure=EffectMeasure.PENETRANCE,
+            value=0.284,
+        ),
+        population_allele_frequency=0.05,
+        call_source=CallSource.DIRECT,
+        ancestry_match=1.0,
+        variant_ancestry=True,
+        carrier_finding=True,
+    )
+    assert penetrance.inputs.effect_score == 0.284
+
+    # AGENTS.md 4.1 rare-call gate and unknown-frequency cap are untouched.
+    rare = calculate_confidence(
+        small_share,
+        population_allele_frequency=0.000005,
+        call_source=CallSource.DIRECT,
+        ancestry_match=1.0,
+        variant_ancestry=True,
+        carrier_finding=True,
+    )
+    assert rare.tier is ConfidenceTier.LIKELY_ARTIFACT
+    assert rare.empirical_ppv is not None
+    assert rare.empirical_ppv.estimate == RARE_CALL_EMPIRICAL_PPV
+
+    unknown = calculate_confidence(
+        small_share,
+        population_allele_frequency=None,
+        call_source=CallSource.DIRECT,
+        ancestry_match=1.0,
+        variant_ancestry=True,
+        carrier_finding=True,
+    )
+    assert unknown.tier is ConfidenceTier.MODERATE
+
+    with pytest.raises(ConfidenceError, match="carrier_finding"):
+        calculate_confidence(
+            small_share,
+            population_allele_frequency=0.05,
+            call_source=CallSource.DIRECT,
+            carrier_finding=1,  # type: ignore[arg-type]
+        )

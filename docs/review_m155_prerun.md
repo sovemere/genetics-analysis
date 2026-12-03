@@ -78,15 +78,22 @@ card reaches the tier (see C4); the 27 outcomes that can are functional, cohort 
 evidence with a large effect. The description now says what earns it: replicated evidence with
 a large effect, on a common call the array makes reliably, whatever the kind of study.
 
-### C4, recorded, after M15.1: carrier cards score an allele share as an effect size
+### C4, fixed (2026-12-03, v1.1): carrier cards score an allele share as an effect size
 
 The CFTR and PAH carrier cards author their effect as a `proportion`: the variant's share of
-disease alleles (0.9% to 22%). The calculator reads a proportion as an effect size, so these
-cards score almost nothing for effect and top out at `strong` (0.82 to 0.85). The share is not
-an effect size: the variant's pathogenicity does not depend on it. The error runs in the
-conservative direction for rare chip calls, which AGENTS.md 4.1 says to distrust, and a fix
-means deciding what "effect" means for a carrier finding, so it is left for after M15.1 with
-the Weedon et al. frequency-band PPVs in hand.
+disease alleles (0.9% to 22%), and the Ashkenazi/HbS carrier cards author a screened-population
+carrier prevalence (0.5% to 7.3%). The calculator previously read that proportion as an effect
+size, so clinical-guideline CFTR and expert-curated PAH cards scored almost nothing for effect
+and topped out at `strong` even on a common, reliable call, while ACADM K304E outscored them
+solely for being a founder allele.
+
+`calculate_confidence` now accepts `carrier_finding: bool` (set by `evidence.assemble_card`
+from `card.carrier is not None`) and assigns `NEUTRAL_EFFECT_SCORE` (0.5) — the same neutral
+component an interval-free unit-bearing beta receives — to `EffectMeasure.PROPORTION` on a
+carrier card. `EffectMeasure.PENETRANCE` on a carrier card (HFE C282Y) and `PROPORTION` on
+non-carrier cards are unchanged, §4.1 rare-call frequency gating and empirical PPV are
+unchanged, `card_match.validate_card` stays backward-compatible with pre-C4 saved bundles,
+and `guide.py` documents the rule from `NEUTRAL_EFFECT_SCORE`.
 
 ## Checked, no finding
 

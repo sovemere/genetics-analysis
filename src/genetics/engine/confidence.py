@@ -197,13 +197,17 @@ def _finite_fraction(value: float | None, name: str) -> float | None:
     return numeric
 
 
-def _effect_score(effect: Effect) -> float:
+def _effect_score(effect: Effect, *, carrier_finding: bool = False) -> float:
     """Map heterogeneous published effects to a bounded, displayable signal score.
 
     Ratio measures have a natural null of one and are symmetric for risk/protective
     effects on the log scale; a fourfold effect saturates the component.  Penetrance and
-    proportion are already fractions.  Variance explained is authored as a percentage,
-    with five percent treated as a large single-variant effect.
+    proportion are already fractions, except on a recessive carrier finding where an
+    authored ``proportion`` is a case share or carrier prevalence rather than an effect
+    on the carrier: pathogenicity does not depend on how common the allele is among
+    patients, so those take :data:`NEUTRAL_EFFECT_SCORE` (0.5) instead of their raw share
+    (review C4).  Variance explained is authored as a percentage, with five percent
+    treated as a large single-variant effect.
 
     Betas and mean differences have arbitrary units, so their raw magnitudes cannot be
     compared.  When an interval exists, the unit-free distance from the null relative to
@@ -236,6 +240,8 @@ def _effect_score(effect: Effect) -> float:
     if effect.measure.is_proportion:
         if not 0.0 <= value <= 1.0:
             raise ConfidenceError(f"{effect.measure.value} must be between 0 and 1; got {value!r}")
+        if carrier_finding and effect.measure is EffectMeasure.PROPORTION:
+            return NEUTRAL_EFFECT_SCORE
         return value
 
     if effect.measure is EffectMeasure.PERCENT_VARIANCE_EXPLAINED:
@@ -248,13 +254,19 @@ def _effect_score(effect: Effect) -> float:
     # BETA and MEAN_DIFFERENCE are unit-bearing. Their interval gives a unit-free
     # signal-to-uncertainty ratio, but a bare magnitude cannot be compared across units.
     if effect.ci_low is None or effect.ci_high is None:
-        return 0.5 if value != 0.0 else 0.0
+        return NEUTRAL_EFFECT_SCORE if value != 0.0 else 0.0
     if not math.isfinite(effect.ci_low) or not math.isfinite(effect.ci_high):
         raise ConfidenceError("effect confidence interval bounds must be finite")
     half_width = (effect.ci_high - effect.ci_low) / 2.0
     if half_width <= 0.0:
         raise ConfidenceError("effect confidence interval must have positive width")
     return min(abs(value) / (2.0 * half_width), 1.0)
+
+
+NEUTRAL_EFFECT_SCORE: Final[float] = 0.5
+"""Effect component for an authored number not on a comparable effect scale: an interval-free
+unit-bearing beta/mean difference, or a carrier card's case-composition / carrier-prevalence
+proportion (review C4)."""
 
 
 FREQUENCY_SCORES: Final[tuple[tuple[float, float], ...]] = (
@@ -480,6 +492,7 @@ def calculate_confidence(
     imputation_quality_unknown: bool = False,
     ancestry_match: float | None = None,
     variant_ancestry: bool = False,
+    carrier_finding: bool = False,
 ) -> ConfidenceResult:
     """Compute a finding's confidence without hiding low-confidence findings.
 
@@ -496,6 +509,10 @@ def calculate_confidence(
             ancestry is available.
         variant_ancestry: M9.13 categorical membership policy: retain the weighted
             component and unknown cap, without borrowing PRS transfer ceilings.
+        carrier_finding: Whether the card declares autosomal-recessive carrier status.
+            An authored ``proportion`` on such a card is a case share or carrier
+            prevalence rather than an effect on the carrier, so it receives
+            :data:`NEUTRAL_EFFECT_SCORE` instead of its raw proportion.
 
     The function labels; it never filters. Callers receive a result even at the weakest
     tier, including the empirical rare-call benchmark when applicable.
@@ -503,6 +520,8 @@ def calculate_confidence(
 
     if type(variant_ancestry) is not bool:
         raise ConfidenceError("variant_ancestry must be an explicit boolean")
+    if type(carrier_finding) is not bool:
+        raise ConfidenceError("carrier_finding must be an explicit boolean")
     frequency = _finite_fraction(population_allele_frequency, "population_allele_frequency")
     imputation = _finite_fraction(imputation_quality, "imputation_quality")
     ancestry = _finite_fraction(ancestry_match, "ancestry_match")
@@ -521,7 +540,11 @@ def calculate_confidence(
     # No applicable phenotype estimate is an absence, never another outcome's effect.
     # Observation rarity/quality still apply; lack of evidence caps the result at limited.
     evidence_score = _EVIDENCE_SCORES[evidence.tier] if evidence is not None else 0.0
-    effect_score = _effect_score(evidence.effect) if evidence is not None else 0.0
+    effect_score = (
+        _effect_score(evidence.effect, carrier_finding=carrier_finding)
+        if evidence is not None
+        else 0.0
+    )
     replication_score = _REPLICATION_SCORES[evidence.replication] if evidence is not None else 0.0
     frequency_score = _frequency_score(frequency)
     imputation_score = 1.0 if call_source is CallSource.DIRECT else (imputation or 0.0)
