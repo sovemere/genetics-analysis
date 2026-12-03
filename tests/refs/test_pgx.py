@@ -375,6 +375,56 @@ def test_one_copy_in_a_small_population_keeps_a_pgx_call_rare(frozen: dict[str, 
     assert legacy["genes"]["CYP2C19"]["reliability"]["tier"] != "likely-artifact"
 
 
+def test_well_covered_absent_pgx_site_enters_likely_artifact_at_schema_3(
+    frozen: dict[str, Any],
+) -> None:
+    """Project engine review B4, for PGx: absent ALT at a well-covered exome site is rare."""
+    ref = refresh_call_reference(frozen)
+    table = sample_table([(101, "A", "G", "called")])
+
+    uncovered = calling.call(
+        ref,
+        table,
+        sex=InferredSex.FEMALE,
+        frequencies={},
+        covered_loci=frozenset(),
+    ).to_dict()
+    assert uncovered["schema_version"] == calling.COVERAGE_VERSION == 3
+    assert uncovered["genes"]["CYP2C19"]["reliability"]["tier"] != "likely-artifact"
+    uncovered_obs = next(
+        o
+        for o in uncovered["genes"]["CYP2C19"]["models"][0]["observations"]
+        if (o["chrom"], o["pos_grch37"]) == ("10", 101)
+    )
+    assert uncovered_obs["rarity"] == "unknown"
+    calling.validate(uncovered)
+
+    covered = calling.call(
+        ref,
+        table,
+        sex=InferredSex.FEMALE,
+        frequencies={},
+        covered_loci=frozenset({("10", 101)}),
+    ).to_dict()
+    assert covered["schema_version"] == calling.COVERAGE_VERSION == 3
+    assert covered["genes"]["CYP2C19"]["reliability"]["tier"] == "likely-artifact"
+    covered_obs = next(
+        o
+        for o in covered["genes"]["CYP2C19"]["models"][0]["observations"]
+        if (o["chrom"], o["pos_grch37"]) == ("10", 101)
+    )
+    assert covered_obs["rarity"] == "likely-artifact"
+    calling.validate(covered)
+
+    # Tampering with exome_covered fails validation loudly.
+    tampered = deepcopy(covered)
+    for obs in tampered["observations"]:
+        if (obs["chrom"], obs["pos_grch37"]) == ("10", 101):
+            obs["exome_covered"] = False
+    with pytest.raises(calling.CallingError):
+        calling.validate(tampered)
+
+
 @pytest.mark.parametrize(
     "mutation",
     [

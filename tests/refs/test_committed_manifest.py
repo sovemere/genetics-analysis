@@ -36,6 +36,12 @@ def test_gnomad_is_present_and_required(committed: Manifest) -> None:
     assert exomes.tier is Tier.A
     assert exomes.files
 
+    coverage = committed.get("gnomad_exomes_r2_1_coverage_grch37")
+    assert coverage.required is True
+    assert coverage.tier is Tier.A
+    assert coverage.files
+    assert all(item.md5 or item.sha256 for item in coverage.files)
+
 
 def test_frozen_digestless_panel_declares_immutable_but_rolling_sources_do_not(
     committed: Manifest,

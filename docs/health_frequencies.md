@@ -112,3 +112,27 @@ exomes do not price is counted in the 1000 Genomes phase 3 panel instead
 takes part only when it holds every called allele at least twice, so an ultra-rare allele is
 never priced and the rare-call gate is untouched. Cards only, autosomes only; the ClinVar
 screen and PGx stay on gnomAD. The record is [review_m155_prerun.md](review_m155_prerun.md).
+
+## Absent alleles at well-covered exome sites (v1.1, review B4)
+
+The sites VCF cannot distinguish an invariant exome site (where gnomAD saw zero alternate
+copies across >200,000 alleles) from an uncovered intronic or intergenic locus. The manifest
+now pins `gnomad_exomes_r2_1_coverage_grch37` (`gnomad.exomes.coverage.summary.tsv.bgz`,
+1.69 GB, publisher MD5 from GCS) and post-processing (`build_gnomad_coverage_index`)
+collapses autosomal positions with `over_20 >= 0.80` (>201,000 sequenced alleles at >=20x
+depth) into contiguous intervals in `gnomad_exome_coverage.sqlite`
+([`gnomad_coverage.py`](../src/genetics/health/gnomad_coverage.py)).
+
+When both the sites index and coverage index are present:
+
+- If the sites VCF has **no record** at a well-covered autosomal site (`records == []`) and
+  the GRCh37 reference base is known (ClinVar `ref`, PGx `ref`, or an unambiguous card `ref`),
+  the alternate SNV receives confirmed `AC = 0` (`frequency = 0.0`, `population = "global"`)
+  and enters `likely-artifact` with the empirical benchmark (16%, or 4.2% for BRCA1/2).
+- If the sites VCF has **any** record at the site (including `FILTER != PASS`, multiallelic,
+  or incompatible rows), coverage is not applied and the site stays `unknown`.
+- Uncovered autosomal sites and sex chromosomes (`X`, `Y`, `MT`) stay `unknown` (or fall
+  through to 1000 Genomes for interpretation cards).
+- Saved ClinVar calibrations record `POLICY_WITH_COVERAGE`, `coverage_provenance`, and
+  per-locus `exome_covered`; saved PGx calls record `schema_version: 3` with per-observation
+  `exome_covered`. Earlier saved runs without coverage continue to validate unchanged.

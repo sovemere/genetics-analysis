@@ -75,6 +75,14 @@ _STEPS: tuple[Step, ...] = (
         workspace_multiplier=0.75,
     ),
     Step(
+        name="build_gnomad_coverage_index",
+        summary="Collapse well-covered autosomal gnomAD exome bases into an interval index.",
+        required_params=("input", "output"),
+        implemented=True,
+        milestone="v1.1",
+        workspace_multiplier=0.25,
+    ),
+    Step(
         name="extract_rsid_merge_table",
         summary="Extract retired-to-current rsID mappings from dbSNP RefSNP JSON.",
         required_params=("input", "output", "unresolvable_output"),

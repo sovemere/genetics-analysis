@@ -31,9 +31,15 @@ from genetics.refs.postprocess import ProcessError
 
 VERSION = 2
 """Version 2 selects frequencies under ``resolving-populations-v2`` (project engine review,
-B1); version 1 records are re-derived under the all-populations rule that produced them."""
-SUPPORTED_VERSIONS = (1, 2)
-_SELECTION = {1: SELECTION_ALL_POPULATIONS, 2: SELECTION_RESOLVING_POPULATIONS}
+B1); version 1 records are re-derived under the all-populations rule that produced them.
+Version 3 adds per-locus ``exome_covered`` from gnomAD r2.1 exomes coverage (review B4)."""
+COVERAGE_VERSION = 3
+SUPPORTED_VERSIONS = (1, 2, 3)
+_SELECTION = {
+    1: SELECTION_ALL_POPULATIONS,
+    2: SELECTION_RESOLVING_POPULATIONS,
+    3: SELECTION_RESOLVING_POPULATIONS,
+}
 Locus = tuple[str, int]
 NOTICE = (
     "SNP-compatible candidates only; structural/CNV variation remains unmeasured. "
@@ -85,6 +91,7 @@ def collect(
     *,
     dosages: Iterable[DosageRecord] = (),
     frequencies: Mapping[Locus, list[dict[str, Any]]] | None = None,
+    covered_loci: frozenset[Locus] | None = None,
 ) -> list[dict[str, Any]]:
     requested = loci(catalog)
     probes: dict[Locus, list[dict[str, Any]]] = defaultdict(list)
@@ -97,16 +104,19 @@ def collect(
         key = (record.chrom, record.pos_grch37)
         if key in requested:
             imputed[key].append(parse_record(record.to_dict()).to_dict())
-    return [
-        {
+    result = []
+    for chrom, pos in sorted(requested):
+        entry: dict[str, Any] = {
             "chrom": chrom,
             "pos_grch37": pos,
             "probes": probes[(chrom, pos)],
             "dosages": imputed[(chrom, pos)],
             "frequencies": (frequencies or {}).get((chrom, pos), []),
         }
-        for chrom, pos in sorted(requested)
-    ]
+        if covered_loci is not None:
+            entry["exome_covered"] = (chrom, pos) in covered_loci
+        result.append(entry)
+    return result
 
 
 def _frequency_check(records: list[Any], key: Locus) -> None:
@@ -200,7 +210,12 @@ def _frequency_check(records: list[Any], key: Locus) -> None:
 
 
 def _observed(
-    raw: Mapping[str, Any], alleles: set[str], ploidy: int, selection: str
+    raw: Mapping[str, Any],
+    alleles: set[str],
+    ploidy: int,
+    selection: str,
+    *,
+    covered_ref: str | None = None,
 ) -> dict[str, Any]:
     result: dict[str, Any] = {
         "state": "untyped",
@@ -254,7 +269,11 @@ def _observed(
     if result["state"] == "untyped" and raw["probes"]:
         result["state"] = "no-call"
     values = select_frequencies(
-        raw["frequencies"], alleles=alleles, called=set(result["bases"] or []), selection=selection
+        raw["frequencies"],
+        alleles=alleles,
+        called=set(result["bases"] or []),
+        selection=selection,
+        covered_ref=covered_ref,
     )
     result["frequencies"] = [
         {
@@ -345,10 +364,16 @@ def derive(
             if r["source_location"]["genesymbol"] == gene
         ]
         allele_sets: dict[Locus, set[str]] = defaultdict(set)
+        ref_sets: dict[Locus, set[str]] = defaultdict(set)
         for location in locations:
             if location["key"] is not None:
                 key = location["key"]
-                allele_sets[(key["chrom"], key["pos_grch37"])].update(key["alleles"])
+                locus_key = (key["chrom"], key["pos_grch37"])
+                allele_sets[locus_key].update(key["alleles"])
+                ref_base = location.get("ref")
+                if isinstance(ref_base, str) and len(ref_base) == 1 and ref_base in "ACGT":
+                    ref_sets[locus_key].add(ref_base)
+        unambiguous_refs = {k: next(iter(v)) for k, v in ref_sets.items() if len(v) == 1}
         requirements = {
             d["source_definition"]["id"]: _requirements(d, locations) for d in definitions
         }
@@ -372,7 +397,17 @@ def derive(
         candidates: list[dict[str, Any]] = []
         for ploidy in ploidies:
             observed = {
-                key: _observed(by_locus[key], alleles, ploidy, selection)
+                key: _observed(
+                    by_locus[key],
+                    alleles,
+                    ploidy,
+                    selection,
+                    covered_ref=(
+                        unambiguous_refs.get(key)
+                        if version >= COVERAGE_VERSION and by_locus[key].get("exome_covered")
+                        else None
+                    ),
+                )
                 for key, alleles in allele_sets.items()
             }
             usable = {key: r["bases"] for key, r in observed.items() if r["state"] == "observed"}
@@ -527,21 +562,30 @@ def call(
     sex: InferredSex,
     dosages: Iterable[DosageRecord] = (),
     frequencies: Mapping[Locus, list[dict[str, Any]]] | None = None,
+    covered_loci: frozenset[Locus] | None = None,
 ) -> SampleCalls:
     try:
         validate_record(catalog.record)
-        observations = collect(catalog, table, dosages=dosages, frequencies=frequencies)
+        use_coverage = covered_loci is not None and frequencies is not None
+        version = COVERAGE_VERSION if use_coverage else VERSION
+        observations = collect(
+            catalog,
+            table,
+            dosages=dosages,
+            frequencies=frequencies,
+            covered_loci=covered_loci if use_coverage else None,
+        )
         for r in observations:
             _frequency_check(r["frequencies"], (r["chrom"], r["pos_grch37"]))
         record = {
-            "schema_version": VERSION,
+            "schema_version": version,
             "status": "completed",
             "reason": None,
             "sex": sex.value,
             "reference": dict(catalog.record),
             "reference_sha256": digest(catalog.record),
             "observations": observations,
-            "genes": derive(catalog, observations, sex.value),
+            "genes": derive(catalog, observations, sex.value, version=version),
         }
         validate(record)
         return SampleCalls(record)
@@ -601,11 +645,18 @@ def validate(raw: Mapping[str, Any]) -> None:
         observations = raw["observations"]
         if not isinstance(observations, list) or len(observations) != len(loci(catalog)):
             raise ValueError
+        expected_obs_keys = {"chrom", "pos_grch37", "probes", "dosages", "frequencies"}
+        if raw["schema_version"] >= COVERAGE_VERSION:
+            expected_obs_keys.add("exome_covered")
         keys = set()
         for r in observations:
             if (
-                set(r) != {"chrom", "pos_grch37", "probes", "dosages", "frequencies"}
+                set(r) != expected_obs_keys
                 or type(r["pos_grch37"]) is not int
+                or (
+                    raw["schema_version"] >= COVERAGE_VERSION
+                    and type(r["exome_covered"]) is not bool
+                )
             ):
                 raise ValueError
             key = (r["chrom"], r["pos_grch37"])
@@ -757,6 +808,7 @@ class CallingStage:
         sex: InferredSex,
         dosages: Callable[[], Iterable[DosageRecord]] | None = None,
         frequencies: Mapping[Locus, list[dict[str, Any]]] | None = None,
+        covered_loci: frozenset[Locus] | None = None,
     ) -> SampleCalls:
         if self.catalog is None:
             return unavailable(
@@ -768,4 +820,5 @@ class CallingStage:
             sex=sex,
             dosages=() if dosages is None else dosages(),
             frequencies=frequencies,
+            covered_loci=covered_loci,
         )

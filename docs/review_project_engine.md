@@ -96,11 +96,20 @@ vocabulary but the same boundary, benchmark and (after B1) the same frequency se
   DR2 bounds (0.30/0.60/0.80) as literals. They now read `QUALITY_CEILINGS`.
 - **B3, P3, fixed:** PGx rarity wrote `0.00001` and `0.16` as literals; it now uses
   `RARE_CALL_FREQUENCY_CEILING` and `RARE_CALL_EMPIRICAL_PPV`.
-- **B4, recorded, after M15.1: an allele absent from gnomAD exomes is unknown, not rare.**
-  It caps at moderate, while a singleton now reaches likely-artifact, so absence is treated
-  more gently than one observation. That is the documented "missing is never zero" rule: the
-  sites VCF cannot tell absent-at-a-covered-site from not-covered. gnomAD's coverage files
-  would settle it. Not changed.
+- **B4, fixed (2026-12-03, v1.1): an allele absent from gnomAD exomes at a well-covered site
+  now enters `likely-artifact` instead of stopping at `unknown`/`moderate`.**
+  `data/references/manifest.yaml` now pins `gnomad_exomes_r2_1_coverage_grch37`
+  (`gnomad.exomes.coverage.summary.tsv.bgz`, 1.69 GB, publisher MD5 from GCS) with
+  post-process step `build_gnomad_coverage_index`. `health/gnomad_coverage.py` collapses
+  autosomal positions with `over_20 >= 0.80` (>201,000 sequenced alleles at >=20x) into
+  contiguous intervals in a read-only SQLite index queried via `PRAGMA temp_store=MEMORY`.
+  `select_frequencies(..., covered_ref=...)` prices an alternate SNV at `0.0` (and REF at
+  `1.0`) only when `records == []` at a well-covered autosomal site with a known GRCh37 REF
+  base, leaving filtered/ambiguous sites, sex chromosomes, and uncovered sites `unknown`.
+  Wired into ClinVar (`POLICY_WITH_COVERAGE` + `coverage_provenance` + per-locus
+  `exome_covered`), interpretation cards (`_covered_card_refs`), and PGx (`schema_version` 3
+  with per-observation `exome_covered`), with full backward compatibility for earlier saved
+  bundles and graceful fallback when the coverage file is not installed.
 - **B5, recorded, no change:** for a single-variant card a mismatched study ancestry moves only
   the 5%-weighted component; it sets no ceiling (M9.13's stated policy). Polygenic cards are
   capped by it.

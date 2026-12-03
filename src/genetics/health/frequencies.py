@@ -19,13 +19,16 @@ from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from genetics.engine.confidence import RARE_CALL_EMPIRICAL_PPV, RARE_CALL_FREQUENCY_CEILING
 from genetics.engine.evidence import PopulationFrequency
 from genetics.health.clinvar import ClinVarError, ClinVarLookup, _hashes
 from genetics.ingest.schema import Chrom
 from genetics.paths import references_dir
+
+if TYPE_CHECKING:
+    from genetics.health.gnomad_coverage import CoverageIndex
 
 SOURCE = "gnomad_exomes_r2_1_1_grch37"
 INDEX_VERSION = 2
@@ -86,9 +89,24 @@ POLICY = (
     "personal ancestry. Missing or filtered reference entries are unknown, never zero. "
     "Exomes do not cover every array locus."
 )
+POLICY_WITH_COVERAGE = (
+    "Use the highest frequency of the observed allele across the global gnomAD pool and "
+    "the ancestry groups and reported subgroups that can measure it: a group counts when "
+    "its allele number reaches 100,000, where one copy falls below 0.001%, or when it holds "
+    "at least two copies. A single copy in a smaller group records where one carrier was "
+    "sampled, not that the allele is common there. This is a rarity screen, not inferred "
+    "personal ancestry. An alternate SNV absent from gnomAD r2.1.1 exomes at a well-covered "
+    "autosomal site (>=80% of samples at >=20x in gnomAD r2.1 coverage, >200,000 alleles) "
+    "has confirmed AC=0 (<0.001%) and enters likely-artifact; uncovered, sex-chromosome, "
+    "and filtered reference entries stay unknown, never zero."
+)
+COVERED_ABSENCE_SOURCE = (
+    "gnomAD r2.1 exomes coverage; invariant autosomal site (>=80% at >=20x), AC=0"
+)
 _POLICY_SELECTION = {
     LEGACY_POLICY: SELECTION_ALL_POPULATIONS,
     POLICY: SELECTION_RESOLVING_POPULATIONS,
+    POLICY_WITH_COVERAGE: SELECTION_RESOLVING_POPULATIONS,
 }
 NOTICE = (
     "Reference lookup only. ClinVar classifications describe reference variants, not "
@@ -462,6 +480,7 @@ def select_frequencies(
     alleles: set[str],
     called: set[str],
     selection: str = SELECTION_RESOLVING_POPULATIONS,
+    covered_ref: str | None = None,
 ) -> tuple[PopulationFrequency, ...]:
     """Exact biallelic SNP, PASS, AC/AN present; choose one consistent population.
 
@@ -477,18 +496,36 @@ def select_frequencies(
     the NFE parent -- read above 0.001%, so the likely-artifact gate could not fire for any
     allele gnomAD had seen (project engine review, B1). ``all-populations-v1`` is the
     earlier rule, kept so a saved run is checked under the rule that produced it.
+
+    When ``records`` is completely empty and ``covered_ref`` names the GRCh37 reference
+    base of a well-covered autosomal exome site (gnomAD r2.1 ``over_20 >= 0.80``, review
+    B4), the invariant site confirms ``AC = 0`` for the alternate SNV (``0.0``) and ``1.0``
+    for the reference base.  Any present sites record -- including filtered or multiallelic
+    rows -- disables ``covered_ref`` so QC-filtered sites remain unknown.
     """
     if selection not in SELECTION_POLICIES:
         raise FrequencyError("unknown gnomAD frequency selection policy")
+    if len(alleles) != 2 or not called or not called <= alleles:
+        return ()
+    if any(a not in "ACGT" or len(a) != 1 for a in alleles):
+        return ()
+    if not records:
+        if covered_ref is not None and covered_ref in alleles:
+            return tuple(
+                PopulationFrequency(
+                    a,
+                    1.0 if a == covered_ref else 0.0,
+                    "global",
+                    COVERED_ABSENCE_SOURCE,
+                )
+                for a in sorted(alleles)
+            )
+        return ()
     candidates = [r for r in records if {r["ref"], *r["alts"]} == alleles]
-    if len(candidates) != 1 or len(alleles) != 2 or not called or not called <= alleles:
+    if len(candidates) != 1:
         return ()
     record = candidates[0]
-    if (
-        record["filter"] != "PASS"
-        or len(record["alts"]) != 1
-        or any(a not in "ACGT" or len(a) != 1 for a in alleles)
-    ):
+    if record["filter"] != "PASS" or len(record["alts"]) != 1:
         return ()
     options: list[tuple[float, str, dict[str, float]]] = []
     for population, counts in record["populations"].items():
@@ -529,6 +566,8 @@ def _legacy_reliability(
     entry: Mapping[str, Any],
     records: list[dict[str, Any]],
     selection: str = SELECTION_ALL_POPULATIONS,
+    *,
+    covered: bool = False,
 ) -> dict[str, Any]:
     """Frozen M7.2/schema-2 calculation for validating historical snapshots.
 
@@ -549,8 +588,14 @@ def _legacy_reliability(
             "reason": "No unambiguous alternate observation to calibrate.",
         }
     alt = entry["alts"][0]
+    ref = entry["ref"]
+    covered_ref = ref if (covered and not records and len(ref) == 1 and len(alt) == 1) else None
     values = select_frequencies(
-        records, alleles={entry["ref"], alt}, called={alt}, selection=selection
+        records,
+        alleles={ref, alt},
+        called={alt},
+        selection=selection,
+        covered_ref=covered_ref,
     )
     selected = next((v for v in values if v.allele == alt), None)
     if selected is None:
@@ -589,16 +634,25 @@ def reliability(
     entry: Mapping[str, Any],
     records: list[dict[str, Any]],
     selection: str = SELECTION_RESOLVING_POPULATIONS,
+    *,
+    covered: bool = False,
 ) -> dict[str, Any]:
     """M7.3 screen with correctly scoped study benchmarks; never a personal PPV."""
     from genetics.engine.ppv import CLINICAL_NOTICE, clinvar_benchmark
 
-    result = _legacy_reliability(entry, records, selection)
+    result = _legacy_reliability(entry, records, selection, covered=covered)
     if result["tier"] == "likely-artifact":
         result["empirical_ppv"] = clinvar_benchmark(entry.get("info", {}))
-        result["reason"] = (
-            "Below 0.001% even in the highest-frequency represented population. " + CLINICAL_NOTICE
-        )
+        if covered and not records:
+            result["reason"] = (
+                "Absent from gnomAD r2.1.1 exomes at a well-covered autosomal site "
+                "(>=80% of samples at >=20x); treated as below 0.001%. " + CLINICAL_NOTICE
+            )
+        else:
+            result["reason"] = (
+                "Below 0.001% even in the highest-frequency represented population. "
+                + CLINICAL_NOTICE
+            )
     return result
 
 
@@ -607,19 +661,41 @@ def calibrate(
     *,
     index: FrequencyIndex | None,
     records: Mapping[tuple[str, int], list[dict[str, Any]]],
+    coverage_index: CoverageIndex | None = None,
+    covered_loci: frozenset[tuple[str, int]] | None = None,
 ) -> ClinVarLookup:
+    use_coverage = index is not None and coverage_index is not None
+    covered: frozenset[tuple[str, int]] = frozenset()
+    if use_coverage:
+        assert coverage_index is not None
+        covered = (
+            covered_loci
+            if covered_loci is not None
+            else coverage_index.lookup(
+                (locus["chrom"], locus["pos_grch37"]) for locus in lookup.loci
+            )
+        )
     reference: dict[str, Any] = {
         "status": "complete" if index else "not_run",
-        "policy": POLICY,
+        "policy": POLICY_WITH_COVERAGE if use_coverage else POLICY,
         "provenance": dict(index.provenance) if index else None,
     }
+    if use_coverage:
+        assert coverage_index is not None
+        reference["coverage_provenance"] = dict(coverage_index.provenance)
     loci: list[Mapping[str, Any]] = []
     counts: Counter[str] = Counter()
     for locus in lookup.loci:
-        found = records.get((locus["chrom"], locus["pos_grch37"]), [])
+        locus_key = (locus["chrom"], locus["pos_grch37"])
+        found = records.get(locus_key, [])
+        is_covered = use_coverage and locus_key in covered
         entries = []
         for e in locus["records"]:
-            enriched = {**e, "frequency_records": found, "reliability": reliability(e, found)}
+            enriched = {
+                **e,
+                "frequency_records": found,
+                "reliability": reliability(e, found, covered=is_covered),
+            }
             if e["status"] == "alternate_observed":
                 enriched["reason"] = (
                     "Compatible alternate observed; see the separate "
@@ -627,7 +703,10 @@ def calibrate(
                 )
             entries.append(enriched)
             counts[enriched["reliability"]["tier"]] += 1
-        loci.append({**locus, "records": entries})
+        updated_locus: dict[str, Any] = {**locus, "records": entries}
+        if use_coverage:
+            updated_locus["exome_covered"] = is_covered
+        loci.append(updated_locus)
     reference["counts"] = {state: counts[state] for state in RELIABILITY_STATES}
     return ClinVarLookup(
         lookup.status,
@@ -644,6 +723,7 @@ def calibrate(
 def validate_calibration(raw: Mapping[str, Any]) -> None:
     """Validate saved schema-2/3 screens under their recorded benchmark generation."""
     from genetics.health.clinvar import PROVENANCE_KEYS, validate_lookup
+    from genetics.health.gnomad_coverage import validate_coverage_provenance
 
     try:
         if type(raw["schema_version"]) is not int or raw["schema_version"] not in (2, 3):
@@ -652,15 +732,25 @@ def validate_calibration(raw: Mapping[str, Any]) -> None:
         reference = base.pop("frequency_reference")
         # The saved policy text names the selection rule that produced the screen.
         selection = _POLICY_SELECTION[reference["policy"]]
+        with_coverage = reference["policy"] == POLICY_WITH_COVERAGE
+        if with_coverage and raw["schema_version"] != 3:
+            raise ValueError
         screen = _legacy_reliability if raw["schema_version"] == 2 else reliability
         base["schema_version"] = 1
+        expected_ref_keys = {"status", "policy", "provenance", "counts"}
+        if with_coverage:
+            expected_ref_keys.add("coverage_provenance")
         if (
-            set(reference) != {"status", "policy", "provenance", "counts"}
+            set(reference) != expected_ref_keys
             or reference["status"] not in {"complete", "not_run"}
             or not isinstance(reference["policy"], str)
             or not reference["policy"]
         ):
             raise ValueError
+        if with_coverage:
+            if reference["status"] != "complete":
+                raise ValueError
+            validate_coverage_provenance(reference["coverage_provenance"])
         provenance = reference["provenance"]
         if reference["status"] == "not_run":
             if provenance is not None:
@@ -682,6 +772,14 @@ def validate_calibration(raw: Mapping[str, Any]) -> None:
             raise ValueError
         actual_tiers: Counter[str] = Counter()
         for locus in base["loci"]:
+            if with_coverage:
+                exome_covered = locus.pop("exome_covered")
+                if type(exome_covered) is not bool:
+                    raise ValueError
+            else:
+                if "exome_covered" in locus:
+                    raise ValueError
+                exome_covered = False
             for entry in locus["records"]:
                 # Calibration reads ALT[0] before the base lookup validator runs.
                 # Reject an empty/malformed list here so bundle readers receive the
@@ -755,7 +853,7 @@ def validate_calibration(raw: Mapping[str, Any]) -> None:
                     )
                     if reconstructed != record:
                         raise ValueError
-                if recorded != screen(entry, records, selection):
+                if recorded != screen(entry, records, selection, covered=exome_covered):
                     raise ValueError
                 actual_tiers[recorded["tier"]] += 1
         if (

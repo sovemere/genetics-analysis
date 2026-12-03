@@ -50,6 +50,7 @@ from genetics.engine.matcher import (
 from genetics.health.clinvar import ClinVarLookup, lookup_default
 from genetics.health.coverage import assemble_coverage_card
 from genetics.health.frequencies import calibrate, default_index, select_frequencies
+from genetics.health.gnomad_coverage import default_coverage_index
 from genetics.health.panel_frequencies import lookup as panel_lookup
 from genetics.health.panel_frequencies import select_panel_frequencies
 from genetics.health.secondary import default_reference, surface
@@ -204,6 +205,48 @@ def flag_unresolved_x_ploidy(
     return tuple(result)
 
 
+def _covered_card_refs(
+    pack: KnowledgePack,
+    clinvar: ClinVarLookup,
+    covered_loci: frozenset[tuple[str, int]],
+) -> dict[tuple[str, int], str]:
+    """Unambiguous GRCh37 reference bases at well-covered autosomal exome card loci (review B4).
+
+    Never guesses REF from a sorted allele pair: uses ClinVar's recorded GRCh37 ``ref`` when
+    all records at a locus agree on one single base, or a carrier card's non-pathogenic
+    forward-strand allele when consistent with ClinVar.
+    """
+    clinvar_refs: dict[tuple[str, int], set[str]] = {}
+    for locus in clinvar.loci:
+        key = (locus["chrom"], locus["pos_grch37"])
+        if key not in covered_loci:
+            continue
+        for entry in locus["records"]:
+            ref = entry.get("ref")
+            if isinstance(ref, str) and len(ref) == 1 and ref in "ACGT":
+                clinvar_refs.setdefault(key, set()).add(ref)
+    refs: dict[tuple[str, int], str] = {
+        key: next(iter(bases)) for key, bases in clinvar_refs.items() if len(bases) == 1
+    }
+    for card in pack.cards:
+        if card.carrier is None or card.match is None:
+            continue
+        variant = card.match.variant.key
+        key = (variant.chrom.value, variant.pos_grch37)
+        if key not in covered_loci or len(variant.alleles) != 2:
+            continue
+        non_pathogenic = next(
+            (a for a in variant.alleles if a != card.carrier.pathogenic_allele), None
+        )
+        if non_pathogenic is None or non_pathogenic not in "ACGT":
+            continue
+        if key in refs and refs[key] != non_pathogenic:
+            refs.pop(key)
+        elif key not in clinvar_refs:
+            refs[key] = non_pathogenic
+    return refs
+
+
 def observations(
     pack: KnowledgePack,
     matches: tuple[MatchResult, ...] = (),
@@ -211,12 +254,16 @@ def observations(
     imputed: dict[tuple[str, int], ImputationEvidence] | None = None,
     ancestry_context: Mapping[str, Any] | None = None,
     panel_records: dict[tuple[str, int], list[dict[str, Any]]] | None = None,
+    covered_refs: Mapping[tuple[str, int], str] | None = None,
 ) -> dict[str, ObservationEvidence]:
     """One observation per interpretation card. See this module's docstring for why.
 
-    A card's frequency comes from gnomAD's exomes; where they return nothing, from the
-    1000 Genomes counts in ``panel_records`` under a rule that cannot price an ultra-rare
-    allele (:mod:`genetics.health.panel_frequencies`, M15.5).
+    A card's frequency comes from gnomAD's exomes; where a locus is absent from the exome
+    sites VCF at a well-covered autosomal exome site with a known GRCh37 reference base
+    (``covered_refs``, review B4), confirmed ``AC = 0`` prices the alternate SNV at ``0.0``
+    and the reference base at ``1.0``; otherwise it falls back to the 1000 Genomes counts in
+    ``panel_records`` under a rule that cannot price an ultra-rare allele
+    (:mod:`genetics.health.panel_frequencies`, M15.5).
 
     Computed and impossibility cards are excluded rather than given an empty observation:
     ``assemble_card`` refuses one outright, on the grounds that a card that is not
@@ -230,7 +277,10 @@ def observations(
         locus: tuple[str, int], alleles: set[str], called: set[str]
     ) -> tuple[PopulationFrequency, ...]:
         found = select_frequencies(
-            (frequency_records or {}).get(locus, []), alleles=alleles, called=called
+            (frequency_records or {}).get(locus, []),
+            alleles=alleles,
+            called=called,
+            covered_ref=(covered_refs or {}).get(locus),
         )
         if found:
             return found
@@ -426,6 +476,7 @@ def analyse(
     matches = flag_unresolved_x_ploidy(pack, tuple(updated), result.qc.sex.inferred)
     clinvar = lookup_default(result.table, progress=progress)
     frequency_index = default_index(progress=progress)
+    coverage_index = default_coverage_index(progress=progress)
     loci = {(locus["chrom"], locus["pos_grch37"]) for locus in clinvar.loci}
     loci.update(
         (v.key.chrom.value, v.key.pos_grch37)
@@ -438,8 +489,20 @@ def analyse(
 
         loci.update(pgx_loci(pgx_stage.catalog))
     frequency_records = frequency_index.lookup(loci) if frequency_index else {}
-    clinvar = calibrate(clinvar, index=frequency_index, records=frequency_records)
+    covered_loci = (
+        coverage_index.lookup(loci)
+        if frequency_index is not None and coverage_index is not None
+        else None
+    )
+    clinvar = calibrate(
+        clinvar,
+        index=frequency_index,
+        records=frequency_records,
+        coverage_index=coverage_index if covered_loci is not None else None,
+        covered_loci=covered_loci,
+    )
     clinvar = surface(clinvar, default_reference())
+    covered_refs = _covered_card_refs(pack, clinvar, covered_loci) if covered_loci else {}
     panel_records = panel_lookup(
         {
             (v.key.chrom.value, v.key.pos_grch37)
@@ -452,7 +515,15 @@ def analyse(
     cards = assemble_pack(
         pack,
         matches,
-        observations(pack, matches, frequency_records, imputed, card_ancestry, panel_records),
+        observations(
+            pack,
+            matches,
+            frequency_records,
+            imputed,
+            card_ancestry,
+            panel_records,
+            covered_refs,
+        ),
     )
     cards = tuple(
         assemble_coverage_card(c.card, clinvar.coverage)
@@ -491,6 +562,7 @@ def analyse(
             sex=result.qc.sex.inferred,
             dosages=None if doses is None else doses.iter_records,
             frequencies=frequency_records,
+            covered_loci=covered_loci,
         ).to_dict()
         hla_record = hla_stage.run(result.table)
         if parts is not None:

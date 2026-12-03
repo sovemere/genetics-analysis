@@ -9,9 +9,10 @@ As of 2026-11-26, **all v1 milestones (M0–M15.8) are complete** and `v1.0.0` i
 [M15.1](#m151-record) proved end to end). **M15.5** (real-run calibration review) passed on
 2026-11-26 with zero calibration defects and zero engine changes; **M15.7** rewrote
 [README.md](../README.md) from M15.1's measurements (closing scope 3) and added the MIT
-[LICENSE](../LICENSE) file. On 2026-12-03, the v1.1 code-health split of the four modules
-over 2,000 lines landed ([below](#after-m151)); the remaining non-critical scope-1/C4 items
-wait for `v1.1`.
+[LICENSE](../LICENSE) file. On 2026-12-03, all four `v1.1` follow-ups landed
+([below](#after-m151)): the four-module code-health split (scope 4) plus engine items F1
+(saved-parts environment contract), C4 (carrier effect calibration), and B4 (gnomAD exome
+coverage gate).
 
 <a id="m151-record"></a>
 
@@ -468,6 +469,24 @@ What M14.7 hands over:
   - `web/views.py` (2,055 → 637 lines) + `web/card_views.py` (1,046), `web/grid.py` (560)
   - `run/bundle.py` (2,044 → 734 lines) + `run/bundle_format.py` (872),
     `run/bundle_validation.py` (634)
-- **Deferred scope-1 engine items** ([review_project_engine.md](review_project_engine.md))
-  and **M15.5 C4** (carrier cards scoring an allele share as an effect size,
-  [review_m155_prerun.md](review_m155_prerun.md)).
+- **Deferred scope-1 engine items and M15.5 C4 — done 2026-12-03:**
+  - **F1 ([review_project_engine.md](review_project_engine.md#f-save-read-and-resume-closed-2026-11-21)):**
+    `run/parts.py` contract bumped to schema version 2, recording Python version, installed
+    package versions, and `GENETICS_BEAGLE_JAR`/`GENETICS_RSCRIPT`/`JAVA_HOME` override
+    values (plus file SHA-256 when pointing to an existing file).
+  - **C4 ([review_m155_prerun.md](review_m155_prerun.md)):**
+    `engine/confidence.py` adds `NEUTRAL_EFFECT_SCORE` (0.5) and `carrier_finding: bool`
+    so carrier case-composition and carrier-prevalence `proportion` values do not penalize
+    clinical-guideline CFTR or expert-curated PAH cards, while preserving penetrance
+    (HFE C282Y), non-carrier proportions, §4.1 rare-call gating, and backward-compatible
+    bundle validation.
+  - **B4 ([review_project_engine.md](review_project_engine.md#b-confidence-closed-2026-11-21)):**
+    `data/references/manifest.yaml` pins `gnomad_exomes_r2_1_coverage_grch37` (1.69 GB,
+    publisher MD5 from GCS) with post-process step `build_gnomad_coverage_index`.
+    `health/gnomad_coverage.py` collapses autosomal `over_20 >= 0.80` bases into a compact
+    read-only SQLite interval index, wired into ClinVar (`POLICY_WITH_COVERAGE`),
+    interpretation cards (`_covered_card_refs`), and PGx (`schema_version` 3) so an absent
+    alternate SNV at a well-covered exome site enters `likely-artifact` while uncovered,
+    sex-chromosome, and filtered sites stay `unknown`. Run
+    `genetics refs fetch --only gnomad_exomes_r2_1_coverage_grch37` to enable it locally
+    before the next real-genome run.

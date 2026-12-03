@@ -26,8 +26,9 @@ engine (`src/genetics` is unchanged since M15.1):
   added the MIT [LICENSE](LICENSE) file.
 - **M15.8** tags `v1.0.0`.
 
-Post-v1 (`v1.1`) follow-ups are tracked in [docs/handoff.md](docs/handoff.md#after-m151):
-splitting the four 2,000-line modules (scope 4) and the deferred scope-1 / C4 engine items.
+Post-v1 (`v1.1`) follow-ups recorded in [docs/handoff.md](docs/handoff.md#after-m151)
+(the four-module code-health split plus engine items F1, C4, and B4) are complete as of
+2026-12-03.
 
 ---
 

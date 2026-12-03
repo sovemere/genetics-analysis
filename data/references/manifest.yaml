@@ -166,6 +166,34 @@ sources:
         size_bytes: 63145056967
         md5: f034173bf6e57fbb5e8ce680e95134f2
 
+  - id: gnomad_exomes_r2_1_coverage_grch37
+    name: gnomAD v2.1 exomes per-base coverage summary (GRCh37)
+    tier: A
+    required: true
+    version: r2.1
+    homepage: https://gnomad.broadinstitute.org/downloads
+    license: LicenseRef-gnomAD-Open-Access
+    enables:
+      - distinguish absent-at-well-covered-exome-site (AC=0, likely-artifact) from uncovered site (unknown) (review B4)
+    notes: >-
+      1.69 GB bgzipped per-base coverage summary for the 125,748 gnomAD v2.1/v2.1.1 exomes
+      (Broad did not regenerate coverage for the 2.1.1 annotation patch, so r2.1 coverage
+      describes the r2.1.1 sites cohort). Publisher md5 taken from x-goog-hash on GCS.
+      Post-processing collapses autosomal bases with over_20 >= 0.80 (>200,000 sequenced
+      alleles at >=20x depth) into contiguous intervals so an alternate SNV absent from
+      the sites VCF at a well-covered site enters the AGENTS.md 4.1 rare-call gate instead
+      of stopping at unknown/moderate.
+    post_process:
+      - step: build_gnomad_coverage_index
+        params:
+          input: gnomad.exomes.coverage.summary.tsv.bgz
+          output: gnomad_exome_coverage.sqlite
+    files:
+      - url: https://storage.googleapis.com/gcp-public-data--gnomad/release/2.1/coverage/exomes/gnomad.exomes.coverage.summary.tsv.bgz
+        filename: gnomad.exomes.coverage.summary.tsv.bgz
+        size_bytes: 1688344712
+        md5: 73cddb8cac2c2db4f82662584ede6d20
+
   - id: gnomad_genomes_r2_1_1_grch37
     name: gnomAD v2.1.1 genomes sites VCF (GRCh37)
     tier: A

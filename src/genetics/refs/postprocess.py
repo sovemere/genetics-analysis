@@ -396,6 +396,76 @@ def run(
                     result = ProcessResult(
                         declared.step, status, output_name, int(index.provenance["records"])
                     )
+            elif declared.step == "build_gnomad_coverage_index":
+                from genetics.health.gnomad_coverage import (
+                    COVERAGE_INDEX_VERSION,
+                    COVERAGE_SOURCE,
+                    MIN_OVER_20_FRACTION,
+                    CoverageIndex,
+                )
+
+                output_name = str(declared.params["output"])
+                output = _inside(source_dir, output_name, label="output")
+                if not input_path.is_file():
+                    result = ProcessResult(
+                        declared.step,
+                        ProcessStatus.FAILED,
+                        output_name,
+                        detail="gnomAD coverage payload is missing",
+                    )
+                elif verify_only and not output.is_file():
+                    result = ProcessResult(
+                        declared.step,
+                        ProcessStatus.PENDING,
+                        output_name,
+                        detail="not built yet; run `genetics refs fetch` for this source",
+                    )
+                else:
+                    present = output.is_file()
+                    expected = {
+                        "source": COVERAGE_SOURCE,
+                        "version": source.version,
+                        "build": "GRCh37",
+                        "filename": input_path.name,
+                        "sha256": input_sha256,
+                        "index_schema_version": COVERAGE_INDEX_VERSION,
+                        "min_over_20": MIN_OVER_20_FRACTION,
+                    }
+                    callback = (
+                        (
+                            lambda message, step_name=declared.step: progress(
+                                ProcessProgressEvent(
+                                    step_name,
+                                    int(message.rsplit(":", 1)[-1].split()[0].replace(",", ""))
+                                    if message.startswith("gnomAD coverage index:")
+                                    else 0,
+                                )
+                            )
+                        )
+                        if progress
+                        else None
+                    )
+                    cov_index = (
+                        CoverageIndex.open(output, expected=expected)
+                        if verify_only
+                        else CoverageIndex.build(
+                            input_path,
+                            output=output,
+                            version=source.version,
+                            input_sha256=input_sha256,
+                            progress=callback,
+                        )
+                    )
+                    status = (
+                        ProcessStatus.VERIFIED
+                        if verify_only
+                        else ProcessStatus.ALREADY_PRESENT
+                        if present
+                        else ProcessStatus.CREATED
+                    )
+                    result = ProcessResult(
+                        declared.step, status, output_name, int(cov_index.provenance["intervals"])
+                    )
             elif declared.step == "extract_rsid_merge_table":
                 result = _run_merges(
                     declared,
@@ -459,6 +529,7 @@ def assert_registry_is_honest() -> None:
         "build_pca_marker_subset",
         "build_modern_reference_panel",
         "build_gnomad_frequency_index",
+        "build_gnomad_coverage_index",
         "convert_to_bref3",
         "prepare_genetic_maps",
         "parse_pgs_score_licenses",
