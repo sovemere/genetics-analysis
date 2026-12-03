@@ -4,13 +4,14 @@ Current state only. Each earlier milestone's entry contract and acceptance recor
 to M14, is kept verbatim in [handoff_history.md](handoff_history.md); the dated record
 of every milestone is the [progress log](progress_log.md).
 
-As of 2026-11-26, **all v1 milestones (M0–M15.7) are complete**, and `src/genetics` is
-frozen byte-identical to `325116e` (the exact code [M15.1](#m151-record) proved end to end).
-**M15.5** (real-run calibration review) passed on 2026-11-26 with zero calibration defects
-and zero engine changes; **M15.7** rewrote [README.md](../README.md) from M15.1's
-measurements (closing scope 3) and added the MIT [LICENSE](../LICENSE) file. **M15.8** tags
-`v1.0.0`. The deferred code-health split and non-critical scope-1/C4 items wait for `v1.1`
-([below](#after-m151)).
+As of 2026-11-26, **all v1 milestones (M0–M15.8) are complete** and `v1.0.0` is tagged at
+`3235628` (with `src/genetics` frozen byte-identical to `325116e`, the exact code
+[M15.1](#m151-record) proved end to end). **M15.5** (real-run calibration review) passed on
+2026-11-26 with zero calibration defects and zero engine changes; **M15.7** rewrote
+[README.md](../README.md) from M15.1's measurements (closing scope 3) and added the MIT
+[LICENSE](../LICENSE) file. On 2026-12-03, the v1.1 code-health split of the four modules
+over 2,000 lines landed ([below](#after-m151)); the remaining non-critical scope-1/C4 items
+wait for `v1.1`.
 
 <a id="m151-record"></a>
 
@@ -455,11 +456,18 @@ What M14.7 hands over:
 
 <a id="after-m151"></a>
 
-### After v1.0.0 (deferred to v1.1)
+### After v1.0.0 (v1.1)
 
-- **Remaining code health work (scope 4):** split the four modules over 2,000 lines,
-  `refs/postprocess.py`, `engine/cards.py`, `web/views.py` and `run/bundle.py`. Deferred past
-  the `v1.0.0` tag so v1 ships on the exact `src/genetics` that passed M15.1.
+- **Remaining code health work (scope 4) — done 2026-12-03:** split the four modules over
+  2,000 lines into cohesive sibling modules while preserving public and tested re-exports
+  ([review_code_health.md](review_code_health.md#5-module-splits-v11-closed-2026-12-03)):
+  - `refs/postprocess.py` (2,637 → 473 lines) + `refs/provenance.py` (621),
+    `refs/tabular.py` (939), `refs/panels.py` (825)
+  - `engine/cards.py` (2,149 → 824 lines) + `engine/card_fields.py` (677),
+    `engine/card_declarations.py` (758)
+  - `web/views.py` (2,055 → 637 lines) + `web/card_views.py` (1,046), `web/grid.py` (560)
+  - `run/bundle.py` (2,044 → 734 lines) + `run/bundle_format.py` (872),
+    `run/bundle_validation.py` (634)
 - **Deferred scope-1 engine items** ([review_project_engine.md](review_project_engine.md))
   and **M15.5 C4** (carrier cards scoring an allele share as an effect size,
   [review_m155_prerun.md](review_m155_prerun.md)).

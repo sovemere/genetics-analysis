@@ -39,7 +39,7 @@ from genetics.run.pipeline import observations
 from genetics.testing import parity
 from genetics.testing.parity import ParityError, Report
 from genetics.web import app as web_app
-from genetics.web import polygenic, views
+from genetics.web import grid, polygenic, views
 
 Check = Callable[[Path], Report]
 
@@ -351,13 +351,13 @@ def test_a_card_field_the_command_drops_fails(saved: Path, monkeypatch: pytest.M
             r"shell\.sections\[ancestry\]\.interpreted differs from what `runs show --section`",
         ),
         (
-            views,
+            grid,
             "related_links",
             lambda links: (),
             r"shell\.grid\.groups\[\w+\]\.related differs from `runs show --section`",
         ),
         (
-            views,
+            grid,
             "limit_links",
             lambda links: links[1:],
             r"shell\.grid\.groups\[\w+\]\.limits differs from `runs show --section`",

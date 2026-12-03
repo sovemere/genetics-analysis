@@ -56,7 +56,7 @@ from typing import Any, Final
 from urllib.parse import urlencode
 
 from genetics.engine.sections import SECTION_ORDER
-from genetics.web import polygenic, views
+from genetics.web import card_views, grid, polygenic, views
 
 __all__ = [
     "DISPLAY_ONLY",
@@ -1547,10 +1547,10 @@ asks whether it is an analysis, which belongs in the engine (AGENTS.md 3)."""
 
 
 def view_classes() -> list[type]:
-    """Every dataclass ``genetics.web.views`` and ``genetics.web.polygenic`` define."""
+    """Every dataclass the ``genetics.web`` view modules define."""
     return [
         obj
-        for module in (views, polygenic)
+        for module in (views, card_views, grid, polygenic)
         for obj in vars(module).values()
         if inspect.isclass(obj)
         and dataclasses.is_dataclass(obj)

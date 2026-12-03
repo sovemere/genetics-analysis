@@ -181,3 +181,33 @@ the `modified` parameter of `_map_stats` (part of its cache key).
 
 The full native suite passed: 4,510 passed and 9 skipped, the 8 fewer being the removed
 functions' own tests.
+
+## 5. Module splits (v1.1, closed 2026-12-03)
+
+Completed after the `v1.0.0` tag (`3235628`), keeping every output and public API unchanged.
+Each split uses flat sibling modules with acyclic imports and explicit re-exports on the
+original module path:
+
+- **`refs/postprocess.py`** (2,637 → 473 lines): extracted step registry, types, hashing and
+  provenance to `refs/provenance.py` (621), restartable chunked Parquet and dbSNP/ClinVar
+  transforms to `refs/tabular.py` (939), and PLINK 2 PCA/modern-panel builds to
+  `refs/panels.py` (825). Updated the two `_sha256` monkeypatch targets in
+  `tests/refs/test_postprocess.py` and `tests/refs/test_pca_subset.py` to `provenance`.
+- **`engine/cards.py`** (2,149 → 824 lines): extracted evidence/template primitives and
+  validation helpers to `engine/card_fields.py` (677), and variant matching, carrier,
+  polygenic and HLA declarations to `engine/card_declarations.py` (758).
+- **`web/views.py`** (2,055 → 637 lines): extracted card-detail view models and bundle-reading
+  helpers to `web/card_views.py` (1,046) and grid sorting/filtering/grouping to `web/grid.py`
+  (560), using absolute imports throughout for `parity.engine_functions()`. Updated
+  `parity.view_classes()` to scan all four view modules (`views`, `card_views`, `grid`,
+  `polygenic`) and the two `related_links`/`limit_links` monkeypatch targets in
+  `tests/test_parity.py` to `grid`.
+- **`run/bundle.py`** (2,044 → 734 lines): extracted format constants, payload types,
+  serialization and provenance to `run/bundle_format.py` (872), and format-gated consistency
+  validators and `StoredCard` deserialization to `run/bundle_validation.py` (634).
+
+No module under `src/genetics` exceeds 2,000 lines (largest is `testing/parity.py` at 1,794).
+All checks pass: `ruff check`, `ruff format --check`, strict `mypy` (285 source files),
+`genetics cards lint --schema-only`, `pytest -m privacy` (346 passed), `pytest -q -n auto`
+(4,499 passed, 55 skipped locally without native tools), `genetics fixtures --check`, and
+`genetics ci-local`.

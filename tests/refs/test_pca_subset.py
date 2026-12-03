@@ -26,7 +26,7 @@ from pathlib import Path
 
 import pytest
 
-from genetics.refs import manifest, postprocess
+from genetics.refs import manifest, postprocess, provenance
 from genetics.refs.postprocess import ProcessStatus
 
 OUTPUT = "pca_markers_ldpruned.pgen"
@@ -722,7 +722,7 @@ def test_an_unexpected_failure_is_reported_rather_than_raised(
     def unreadable(path: Path) -> str:
         raise OSError("the file went away mid-validation")
 
-    monkeypatch.setattr(postprocess, "_sha256", unreadable)
+    monkeypatch.setattr(provenance, "_sha256", unreadable)
     result = _run(_source(files), tmp_path, verify_only=True)
 
     assert result.status is ProcessStatus.FAILED

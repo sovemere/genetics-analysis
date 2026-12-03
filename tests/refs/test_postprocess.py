@@ -17,7 +17,7 @@ from genetics.paths import reference_lock
 from genetics.qc import build_anchors
 from genetics.qc.build_anchors import AnchorError, load_anchors
 from genetics.refs import lock as lockfile
-from genetics.refs import manifest, postprocess
+from genetics.refs import manifest, postprocess, provenance
 from genetics.refs.postprocess import ProcessStatus
 
 
@@ -87,13 +87,13 @@ def test_validation_does_not_rehash_an_unchanged_artifact(
     output = source_dir / "build_anchors.json"
 
     hashed: list[Path] = []
-    real = postprocess._sha256
+    real = provenance._sha256
 
     def counting(path: Path) -> str:
         hashed.append(path)
         return real(path)
 
-    monkeypatch.setattr(postprocess, "_sha256", counting)
+    monkeypatch.setattr(provenance, "_sha256", counting)
     postprocess._DIGEST_CACHE.clear()
 
     for _ in range(3):
