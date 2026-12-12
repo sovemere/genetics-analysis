@@ -217,3 +217,67 @@ def test_the_section_points_to_the_command(placed_ancestry: AncestryContext) -> 
     assert ("Placement, ancient affinity and haplogroups", "genetics runs ancestry {run}") in (
         records[Section.ANCESTRY]
     )
+
+
+def _section_panel(html: str, section: str) -> str:
+    marker = f'id="section-{section}"'
+    start = html.index(marker)
+    end = html.find("</section>", start)
+    return html[start : end if end != -1 else len(html)]
+
+
+def test_the_dashboard_ancestry_panel_shows_saved_summary_and_report_link(
+    client: TestClient,
+    runs_root: Path,
+    placed_ancestry: AncestryContext,
+    ancestry_names: dict[str, str],
+    sample_qc: QCReport,
+) -> None:
+    import polars as pl
+
+    from genetics.engine.cards import default_knowledge_dir
+    from genetics.engine.evidence import assemble_pack
+    from genetics.engine.matcher import match_pack
+    from genetics.ingest.schema import NORMALIZED_SCHEMA, GenotypeTable
+
+    full = KnowledgePack.load(default_knowledge_dir())
+    ancestry_pack = KnowledgePack(
+        tuple(card for card in full.cards if card.section.value == "ancestry"),
+        full.source_dir,
+    )
+    empty_table = GenotypeTable(pl.DataFrame(schema=NORMALIZED_SCHEMA), vendor="synthetic")
+    matches = match_pack(ancestry_pack, empty_table)
+    cards = assemble_pack(ancestry_pack, matches)
+    run = _save(runs_root, positioned(placed_ancestry), sample_qc, ancestry_pack, cards)
+
+    body = client.get(f"/runs/{run}").text
+    assert audit(body) == []
+    panel = _section_panel(body, "ancestry")
+    assert f'href="/runs/{run}/ancestry">Open full ancestry report</a>' in panel
+    for key in ("population", "mt", "y", "ancient"):
+        assert ancestry_names[key] in panel, key
+    assert "Every card here is an assay limit" not in panel
+    assert "What this array cannot determine" in panel
+
+    # Other sections with dedicated report pages link to them from their own panels too.
+    physical = _section_panel(body, "physical_health")
+    assert f'href="/runs/{run}/clinvar"' in physical
+    assert f'href="/runs/{run}/secondary-findings"' in physical
+    immuno = _section_panel(body, "immunogenetics")
+    assert f'href="/runs/{run}/hla"' in immuno
+
+    # A filter hiding the assay-limit cards still states that the filter hid them.
+    filtered = client.get(f"/runs/{run}?tier=strong").text
+    assert audit(filtered) == []
+    filtered_panel = _section_panel(filtered, "ancestry")
+    assert f'href="/runs/{run}/ancestry"' in filtered_panel
+    assert "hidden by the current filter" in filtered_panel
+
+    # Grouped by tier, the ancestry summary panel still renders beside pharmacogenomics.
+    by_tier = client.get(f"/runs/{run}?group=tier").text
+    assert audit(by_tier) == []
+    tier_panel = _section_panel(by_tier, "ancestry")
+    assert f'href="/runs/{run}/ancestry">Open full ancestry report</a>' in tier_panel
+    assert ancestry_names["population"] in tier_panel
+    gaps = _section_panel(by_tier, "gaps")
+    assert f'href="/runs/{run}/ancestry">Open full ancestry report</a>' in gaps

@@ -157,7 +157,7 @@ def test_the_face_layout_stays_on_card_faces() -> None:
     assert "position: relative;" in _rule(".cardface")
     face = (TEMPLATE_DIR / "_cardface.html").read_text(encoding="utf-8")
     assert ' cardface">' in face
-    for name in ("clinvar.html", "_pgxfaces.html"):
+    for name in ("clinvar.html", "_pgxfaces.html", "_ancestrysummary.html"):
         assert "cardface" not in (TEMPLATE_DIR / name).read_text(encoding="utf-8"), name
 
 

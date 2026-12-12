@@ -81,6 +81,18 @@
         {% endfor %}
       </p>
     {% endif %}
+    {% if group.key == "ancestry" and shell.has_selection %}
+      {% include "_ancestrysummary.html" %}
+    {% endif %}
+    {% if group.key == "physical_health" and shell.has_selection %}
+      <p class="sectionlink">
+        <a href="{{ shell.run_url }}/clinvar">ClinVar reference lookup</a> ·
+        <a href="{{ shell.run_url }}/secondary-findings">ACMG secondary-finding gene overlaps</a>
+      </p>
+    {% endif %}
+    {% if group.key == "immunogenetics" and shell.has_selection %}
+      <p class="sectionlink"><a href="{{ shell.run_url }}/hla">Inspect HLA classifier imputation</a></p>
+    {% endif %}
     {% if group.key == "pharmacogenomics" and shell.has_selection %}
       {% include "_pgxfaces.html" %}
     {% endif %}
@@ -88,7 +100,7 @@
       {% include "_carrierscopenotice.html" %}
     {% endif %}
 
-    {% if group.empty_reason and not (group.key == "pharmacogenomics" and shell.pgx) %}
+    {% if group.empty_reason and not (group.key == "pharmacogenomics" and shell.pgx) and not (group.key == "ancestry" and shell.ancestry and group.cards) %}
       <p class="empty">{{ group.empty_reason }}</p>
     {% endif %}
 
@@ -139,7 +151,10 @@
       {% for view in shell.sections if view.empty_reason %}
         <div>
           <dt><a href="{{ shell.run_url }}{{ shell.grid.query.with_group("section").query_string }}#section-{{ view.section }}">{{ view.title }}</a></dt>
-          <dd>{{ view.empty_reason }}</dd>
+          <dd>{{ view.empty_reason }}
+            {%- if view.section == "ancestry" and shell.has_selection %}
+              <a href="{{ shell.run_url }}/ancestry">Open full ancestry report</a>.
+            {%- endif %}</dd>
         </div>
       {% else %}
         <div><dt>None</dt><dd>Every section in this run has at least one interpretation.</dd></div>

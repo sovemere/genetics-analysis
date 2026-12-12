@@ -50,6 +50,10 @@
 
   {% include "_cardgrid.html" %}
   {% if shell.has_selection and shell.grid.query.group != "section" %}
+    <section class="panel" id="section-ancestry" aria-labelledby="h-ancestry-summary">
+      <h2 id="h-ancestry-summary">Ancestry</h2>
+      {% include "_ancestrysummary.html" %}
+    </section>
     <section class="panel" id="section-pharmacogenomics">
       <h2>Pharmacogenomics sample calls</h2>
       {% include "_pgxfaces.html" %}

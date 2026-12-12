@@ -1,0 +1,72 @@
+{#
+  Saved ancestry summary on the dashboard grid, mirroring `_pgxfaces.html`: the ancestry
+  section's cards are all assay limits (AGENTS.md §3.2), while the actual PCA placement,
+  ancient affinity and haplogroups live in `shell.ancestry` and on `/runs/<run>/ancestry`.
+  Rendering the saved summary and a direct link here keeps the first panel on the dashboard
+  from reading as "0/3 — nothing available".
+#}
+<p class="sectionlink">
+  <a href="{{ shell.run_url }}/ancestry">Open full ancestry report</a>
+  <span class="muted">— PCA plot, nearest reference populations, ancient affinity, and haplogroup paths.</span>
+</p>
+{% if shell.ancestry %}
+  {% set pop = shell.ancestry.get("population") or {} %}
+  {% set mt = shell.ancestry.get("mt") or {} %}
+  {% set y = shell.ancestry.get("y") or {} %}
+  {% set ancient = shell.ancestry.get("ancient") or {} %}
+  {% set ancient_groups = ancient.get("groups") or [] %}
+  <ul class="cards">
+    <li>
+      <article class="card ancestryface{% if pop.get('status') == 'placed' %} ancestryface-active{% endif %}">
+        <h3>Present-day placement</h3>
+        {% if pop.get("status") == "placed" %}
+          <p><strong>{{ pop.get("population") }}</strong> ({{ pop.get("region") }})</p>
+          <p class="muted">Nearest fitting reference population on continuous PCA coordinates, not percentages.</p>
+        {% elif pop.get("status") %}
+          <p><strong>{{ pop.get("status") | replace("_", " ") | capitalize }}</strong></p>
+          {% if pop.get("reason") %}<p class="muted">{{ pop.get("reason") }}</p>{% endif %}
+        {% else %}
+          <p class="muted">No placement recorded.</p>
+        {% endif %}
+      </article>
+    </li>
+    <li>
+      <article class="card ancestryface{% if mt.get('haplogroup') %} ancestryface-active{% endif %}">
+        <h3>Maternal haplogroup (mtDNA)</h3>
+        {% if mt.get("haplogroup") %}
+          <p><strong>{{ mt.get("haplogroup") }}</strong></p>
+          <p class="muted">{{ mt.get("supporting") }} supporting marker(s); {{ mt.get("markers_typed") }} typed of {{ mt.get("markers_on_array") }} on this array's defining sites.</p>
+        {% else %}
+          <p><strong>{{ (mt.get("status") or "not_recorded") | replace("_", " ") | capitalize }}</strong></p>
+          {% if mt.get("reason") %}<p class="muted">{{ mt.get("reason") }}</p>{% endif %}
+        {% endif %}
+      </article>
+    </li>
+    <li>
+      <article class="card ancestryface{% if y.get('haplogroup') %} ancestryface-active{% endif %}">
+        <h3>Paternal haplogroup (Y chromosome)</h3>
+        {% if y.get("haplogroup") %}
+          <p><strong>{{ y.get("haplogroup") }}</strong></p>
+          <p class="muted">{{ y.get("supporting") }} supporting marker(s); {{ y.get("markers_typed") }} typed of {{ y.get("markers_on_array") }} on this array's defining sites.</p>
+        {% else %}
+          <p><strong>{{ (y.get("status") or "not_recorded") | replace("_", " ") | capitalize }}</strong></p>
+          {% if y.get("reason") %}<p class="muted">{{ y.get("reason") }}</p>{% endif %}
+        {% endif %}
+      </article>
+    </li>
+    <li>
+      <article class="card ancestryface{% if ancient_groups %} ancestryface-active{% endif %}">
+        <h3>Ancient-DNA affinity</h3>
+        {% if ancient_groups %}
+          <p>Nearest group: <strong>{{ ancient_groups[0].get("group") }}</strong></p>
+          <p class="muted">Affinity across {{ ancient_groups | length }} ancient group(s), not ancestry proportions or descent.</p>
+        {% else %}
+          <p><strong>{{ (ancient.get("status") or "not_recorded") | replace("_", " ") | capitalize }}</strong></p>
+          {% if ancient.get("reason") %}<p class="muted">{{ ancient.get("reason") }}</p>{% endif %}
+        {% endif %}
+      </article>
+    </li>
+  </ul>
+{% else %}
+  <p class="empty">Ancestry analysis was not recorded by this run format (saved before bundle format 3).</p>
+{% endif %}

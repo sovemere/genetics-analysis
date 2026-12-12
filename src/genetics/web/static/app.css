@@ -449,6 +449,18 @@ a { color: var(--accent); }
   font-size: 0.95rem;
 }
 
+.sectionlink { margin: 0.75rem 0 0; font-size: 0.95rem; }
+
+.ancestryface {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  padding: 0.8rem 0.9rem;
+}
+.ancestryface h3 { margin: 0; font-size: 1rem; }
+.ancestryface p { margin: 0; font-size: 0.92rem; }
+.ancestryface-active { border-left-color: var(--accent); }
+
 /* --- Controls (M4.7) ---------------------------------------------------- */
 
 .controls {
