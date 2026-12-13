@@ -268,7 +268,7 @@ def test_a_saved_run_shows_nothing_the_commands_do_not_print(
 ) -> None:
     report = parity_check(saved)
     cards = [words[-1] for words in report.documents if words[:2] == ("runs", "card")]
-    assert len(cards) == len(set(cards)) == 103
+    assert len(cards) == len(set(cards)) == 104
     assert report.cards == 2 * len(cards), "each card is compared grouped by section and by tier"
     assert report.templates == set(parity.CONTEXT)
     genes = list(report.documents[("pgx", "calls", saved.name)]["genes"])
@@ -544,7 +544,7 @@ def test_changing_any_one_value_a_card_shows_fails(saved: Path, parity_check: Ch
     """
     report = parity_check(saved)
     tried, passed = parity.unnoticed(report)
-    assert len(report.shown) == 103 and tried > 6000
+    assert len(report.shown) == 104 and tried > 6000
     assert passed == set(parity.UNNOTICED) == {"confidence.rows[].label"}
     # A seventh row of the confidence table is a row no table places, whatever it holds.
     card, document = next(pair for pair in report.shown if pair[0].confidence is not None)

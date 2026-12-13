@@ -115,6 +115,36 @@
       "opt_in_required": false,
       "version": "2026-08-04"
     },
+    "codd2021_ltl_sentinels_grch37": {
+      "files": {
+        "41588_2021_944_MOESM4_ESM.xlsx": {
+          "first_seen": "2026-12-13",
+          "sha256": "0bcec2537b7eea0a01e40c7b0b55a47e78d1b977b84793f827bed80cbd2b109f",
+          "size_bytes": 1709746,
+          "url": "https://static-content.springer.com/esm/art%3A10.1038%2Fs41588-021-00944-6/MediaObjects/41588_2021_944_MOESM4_ESM.xlsx"
+        }
+      },
+      "license": {
+        "attribution_required": true,
+        "authoritative": true,
+        "commercial_ok": true,
+        "derivative_ok": true,
+        "id": "CC-BY-4.0",
+        "name": "Creative Commons Attribution 4.0 International",
+        "redistribution_ok": true,
+        "review_status": "confirmed",
+        "share_alike": false,
+        "standing": "permissive",
+        "terms_url": "https://creativecommons.org/licenses/by/4.0/"
+      },
+      "manual_step_pending": false,
+      "obligations": [
+        "attribution required on every card citing this source"
+      ],
+      "opt_in_granted": false,
+      "opt_in_required": false,
+      "version": "2021-10-05"
+    },
     "cpic": {
       "files": {
         "cpic_db_dump-v1.60.0.sql.gz": {

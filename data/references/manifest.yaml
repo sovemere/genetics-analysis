@@ -627,6 +627,37 @@ sources:
         size_bytes: 16419921
         sha256: 49d3e257663d865ab4f383801832fac23673aac7bb654de2616c189160cfe4d5
 
+  - id: codd2021_ltl_sentinels_grch37
+    name: Codd et al. 2021 leukocyte telomere length sentinel score (195 variants, GRCh37)
+    tier: A
+    required: false
+    version: "2021-10-05"
+    homepage: https://doi.org/10.1038/s41588-021-00944-6
+    license: CC-BY-4.0
+    enables:
+      - physical-health leukocyte telomere length polygenic proxy card
+    notes: >-
+      Codd et al., Nature Genetics 53, 1425-1433 (2021), doi:10.1038/s41588-021-00944-6
+      (PMC8492471, CC BY 4.0). The PGS Catalog holds no leukocyte telomere length score
+      (verified across 7,037 entries on 2026-12-13). Supplementary Table 1 lists 197
+      conditionally independent genome-wide significant sentinel variants (P < 8.31e-9,
+      exact joint conditional model Ejoint) from UK Biobank (N=464,716 GWAS; 472,174
+      measured LTL), including two HBB rows (rs1609812, rs334, locus NA) that the authors
+      identified as a technical artifact of using HBB as the qPCR control gene and removed
+      from downstream analyses. Post-processing excludes those two HBB rows and writes the
+      remaining 195 variants (191 autosomal, 4 chrX) with exact joint conditional weights
+      (Beta Ejoint, SD of log-transformed Z-standardized LTL per A1 copy, GRCh37).
+    post_process:
+      - step: build_codd2021_ltl_score
+        params:
+          input: 41588_2021_944_MOESM4_ESM.xlsx
+          output: PUB_CODD2021_LTL_195_GRCh37.txt.gz
+    files:
+      - url: https://static-content.springer.com/esm/art%3A10.1038%2Fs41588-021-00944-6/MediaObjects/41588_2021_944_MOESM4_ESM.xlsx
+        filename: 41588_2021_944_MOESM4_ESM.xlsx
+        size_bytes: 1709746
+        sha256: 0bcec2537b7eea0a01e40c7b0b55a47e78d1b977b84793f827bed80cbd2b109f
+
   # M9.8 public mental-health models. Digests measured on 2026-10-11.
   - id: pgs000134_grch37
     name: PGS000134 SCZ_GHS schizophrenia, GRCh37

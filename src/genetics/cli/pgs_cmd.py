@@ -9,9 +9,62 @@ from typing import Annotated
 import typer
 
 from genetics.cli import contract
-from genetics.pgs.catalog import Catalog, PgsError
+from genetics.pgs.catalog import Catalog, PgsError, fingerprint, is_published_id
 from genetics.pgs.scoring import ScoringFile
 from genetics.refs.postprocess import ProcessError
+
+
+def _open_scoring(
+    scoring_file: Path,
+    metadata: Path | None,
+    *,
+    pgs_id: str | None = None,
+    expected_build: str | None = "GRCh37",
+) -> ScoringFile:
+    from genetics.paths import reference_manifest
+    from genetics.refs import manifest as refs_manifest
+
+    if metadata is None:
+        _, headers, _ = ScoringFile._open_checked(scoring_file, pgs_id=pgs_id)
+        if is_published_id(headers["pgs_id"]):
+            loaded = refs_manifest.load(reference_manifest())
+            for source in loaded.sources:
+                matched_output = next(
+                    (
+                        step
+                        for step in source.post_process
+                        if str(step.params.get("output", "")) == scoring_file.name
+                    ),
+                    None,
+                )
+                matched_file = any(item.filename == scoring_file.name for item in source.files)
+                if matched_output is not None or matched_file:
+                    meta_path = scoring_file
+                    if matched_output is not None and matched_output.params.get("input"):
+                        candidate = scoring_file.parent / str(matched_output.params["input"])
+                        if candidate.is_file():
+                            meta_path = candidate
+                    return ScoringFile.open_published(
+                        scoring_file,
+                        manifest_source=source.id,
+                        license_id=source.license_id,
+                        metadata_source=fingerprint(meta_path),
+                        pgs_id=pgs_id,
+                        expected_build=expected_build,
+                    )
+            raise PgsError(
+                f"Published scoring file {scoring_file.name!r} has no matching source "
+                "in manifest.yaml."
+            )
+    catalog = (
+        Catalog.default()
+        if metadata is None
+        else Catalog.load(metadata)
+        if metadata.suffix == ".json"
+        else Catalog.from_archive(metadata)
+    )
+    return ScoringFile.open(scoring_file, catalog, pgs_id=pgs_id, expected_build=expected_build)
+
 
 pgs_app = typer.Typer(
     name="pgs",
@@ -45,15 +98,8 @@ def inspect_score(
 ) -> None:
     """Validate all rows, report provenance and terms, and flag special models."""
     try:
-        catalog = (
-            Catalog.default()
-            if metadata is None
-            else Catalog.load(metadata)
-            if metadata.suffix == ".json"
-            else Catalog.from_archive(metadata)
-        )
-        result = ScoringFile.open(
-            scoring_file, catalog, pgs_id=pgs_id, expected_build=build
+        result = _open_scoring(
+            scoring_file, metadata, pgs_id=pgs_id, expected_build=build
         ).inspect()
     except (PgsError, ProcessError) as exc:
         contract.refuse("pgs", str(exc), as_json=as_json)
@@ -131,14 +177,7 @@ def score_pgs(
         if run_path is not None and no_impute:
             raise PgsError("--no-impute requires the original export, not a saved dosage stream.")
         destination = result_destination(output, allow_in_repo=allow_in_repo)
-        catalog = (
-            Catalog.default()
-            if metadata is None
-            else Catalog.load(metadata)
-            if metadata.suffix == ".json"
-            else Catalog.from_archive(metadata)
-        )
-        scoring = ScoringFile.open(scoring_file, catalog)
+        scoring = _open_scoring(scoring_file, metadata)
 
         def progress(message: str) -> None:
             typer.echo(message, err=True)

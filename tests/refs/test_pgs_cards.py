@@ -678,26 +678,31 @@ def test_health_pack_on_synthetic_scores_preserves_scope_and_missing_absolute_ra
     # dashboard using the fabricated five-row score. No live weights are read.
     authored = Path(__file__).parents[2] / "knowledge" / "health" / "polygenic.yaml"
     text = authored.read_text(encoding="utf-8")
-    for pgs_id in ("PGS000007", "PGS003725"):
-        text = text.replace(pgs_id, "PGS000001").replace(
-            f"{pgs_id.lower()}_grch37", "pgs000001_grch37"
-        )
+    for pgs_id, source_id in (
+        ("PGS000007", "pgs000007_grch37"),
+        ("PGS003725", "pgs003725_grch37"),
+        ("PUB_CODD2021_LTL_195", "codd2021_ltl_sentinels_grch37"),
+    ):
+        text = text.replace(pgs_id, "PGS000001").replace(source_id, "pgs000001_grch37")
     (setup["knowledge"] / "polygenic.yaml").write_text(text, encoding="utf-8")
     analysis = run(setup, fake)
-    assert len(analysis.cards) == 2
+    assert len(analysis.cards) == 3
     assert all(c.status is MatchStatus.COMPUTED for c in analysis.cards)
     assert all(c.card.decile_outcomes is None for c in analysis.cards)
     assert all(NOT_A_RISK in c.summary for c in analysis.cards)
     # The male fixture must not suppress a score whose study was in women.
     breast = next(c for c in analysis.cards if c.card_id == "breast_cancer_prs3820")
     assert any("not calibrated for male" in c for c in breast.card.caveats)
+    ltl = next(c for c in analysis.cards if c.card_id == "leukocyte_telomere_length_codd2021")
+    assert "proxy" in ltl.card.title.lower()
+    assert any("not a physical measurement" in c for c in ltl.card.caveats)
     path = save(analysis)
     bundle = read_bundle(path)
     shown = CliRunner().invoke(app, ["runs", "show", bundle.run_id, "--json"])
     assert shown.exit_code == 0, shown.output
     cards = json.loads(shown.stdout)["cards"]
     assert {c["card_id"] for c in cards} == {c.card_id for c in analysis.cards}
-    assert {c["evidence"]["effect"]["value"] for c in cards} == {1.66, 1.74}
+    assert {c["evidence"]["effect"]["value"] for c in cards} == {1.66, 1.74, 4.54}
     cad = next(c for c in cards if c["card_id"] == "coronary_artery_disease_gps_mult")
     # Patel's overall-validation HR is 1.73 (1.70-1.76); the quoted EUR
     # subgroup with N=297,772 instead has HR 1.74 (1.71-1.78).
@@ -709,13 +714,14 @@ def test_health_pack_on_synthetic_scores_preserves_scope_and_missing_absolute_ra
     ) as client:
         page = client.get(f"/runs/{bundle.run_id}?section=physical_health")
         assert page.status_code == 200
-        assert page.text.count("Published study association:") == 2
+        assert page.text.count("Published study association:") == 3
         assert "Odds ratio 1.66" in page.text and "Hazard ratio 1.74" in page.text
+        assert "Variance explained 4.54" in page.text
         assert "per study-standardized SD" in page.text
         assert "European-ancestry" in page.text and "follow-up" in page.text
         assert NOT_A_RISK in page.text
-        assert page.text.count('class="pgschart pgschart-compact"') == 2
-        assert page.text.count('class="pgsinterval-label"') == 2
+        assert page.text.count('class="pgschart pgschart-compact"') == 3
+        assert page.text.count('class="pgsinterval-label"') == 3
         # Compact labels live outside the SVG, so narrowing a card cannot shrink
         # their text along with the plot coordinates.
         assert '<text class="pgslabel"' not in page.text

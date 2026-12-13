@@ -311,7 +311,14 @@ def _lint_pgs_source(card: Card) -> list[LintIssue]:
                 card.id,
             )
         ]
-    if [f.filename for f in source.files if f.filename.startswith(card.pgs.pgs_id)] == []:
+    direct = [f.filename for f in source.files if f.filename.startswith(card.pgs.pgs_id)]
+    derived = [
+        str(step.params["output"])
+        for step in source.post_process
+        if isinstance(step.params.get("output"), str)
+        and str(step.params["output"]).startswith(card.pgs.pgs_id)
+    ]
+    if not direct and not derived:
         return [
             LintIssue(
                 "pgs-source-mismatch",

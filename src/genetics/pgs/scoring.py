@@ -18,7 +18,16 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, TextIO
 
-from genetics.pgs.catalog import Catalog, PgsError, ScoreMetadata, check_id, fingerprint
+from genetics.pgs.catalog import (
+    Catalog,
+    PgsError,
+    ScoreMetadata,
+    check_id,
+    check_score_id,
+    fingerprint,
+    is_published_id,
+    published_metadata,
+)
 
 FLAGS = ("is_haplotype", "is_diplotype", "is_interaction", "is_dominant", "is_recessive")
 DOSAGE_WEIGHTS = ("dosage_0_weight", "dosage_1_weight", "dosage_2_weight")
@@ -80,7 +89,7 @@ def _header(handle: TextIO) -> tuple[dict[str, str], tuple[str, ...]]:
         raise PgsError("Only PGS scoring-file format 2.0 is supported; no format is assumed.")
     if not {"pgs_id", "genome_build", "variants_number"} <= headers.keys():
         raise PgsError("Scoring header lacks score ID, build or variant count.")
-    check_id(headers["pgs_id"])
+    check_score_id(headers["pgs_id"])
     if headers["genome_build"] not in BUILDS:
         raise PgsError("Unknown original scoring-file genome build.")
     if "HmPOS_build" in headers and headers["HmPOS_build"] not in {"GRCh37", "GRCh38"}:
@@ -207,11 +216,38 @@ class ScoringFile:
     source: Mapping[str, Any]
     metadata: ScoreMetadata
     metadata_source: Mapping[str, Any]
+    license_authority: str = "pgs_all_metadata_scores.csv: License/Terms of Use"
 
     @property
     def build(self) -> str:
         declared = self.headers.get("HmPOS_build", self.headers["genome_build"])
         return BUILD_ALIASES.get(declared, declared)
+
+    @classmethod
+    def _open_checked(
+        cls,
+        path: Path,
+        *,
+        pgs_id: str | None,
+    ) -> tuple[dict[str, Any], dict[str, str], tuple[str, ...]]:
+        before = fingerprint(path)
+        try:
+            with _open_text(path) as handle:
+                headers, columns = _header(handle)
+        except (OSError, EOFError, UnicodeError, zlib.error) as exc:
+            raise PgsError("Cannot decode the PGS scoring file.") from exc
+        if pgs_id is not None and check_score_id(pgs_id) != headers["pgs_id"]:
+            raise PgsError("Requested score ID disagrees with the scoring header.")
+        named = re.fullmatch(
+            r"(PGS[0-9]{6}|PUB_[A-Z0-9]+(?:_[A-Z0-9]+)+)(?:_(?:hmPOS_)?(GRCh37|GRCh38))?\.txt(?:\.gz)?",
+            path.name,
+        )
+        effective_build = headers.get("HmPOS_build", headers["genome_build"])
+        if named and (
+            named[1] != headers["pgs_id"] or (named[2] is not None and named[2] != effective_build)
+        ):
+            raise PgsError("Scoring filename disagrees with declared score or harmonized build.")
+        return before, headers, columns
 
     @classmethod
     def open(
@@ -222,21 +258,81 @@ class ScoringFile:
         pgs_id: str | None = None,
         expected_build: str | None = "GRCh37",
     ) -> ScoringFile:
-        before = fingerprint(path)
-        try:
-            with _open_text(path) as handle:
-                headers, columns = _header(handle)
-        except (OSError, EOFError, UnicodeError, zlib.error) as exc:
-            raise PgsError("Cannot decode the PGS scoring file.") from exc
-        if pgs_id is not None and check_id(pgs_id) != headers["pgs_id"]:
-            raise PgsError("Requested score ID disagrees with the scoring header.")
-        named = re.fullmatch(r"(PGS[0-9]{6})(?:_hmPOS_(GRCh37|GRCh38))?\.txt(?:\.gz)?", path.name)
-        if named and (
-            named[1] != headers["pgs_id"]
-            or (named[2] is not None and named[2] != headers.get("HmPOS_build"))
-        ):
-            raise PgsError("Scoring filename disagrees with declared score or harmonized build.")
+        before, headers, columns = cls._open_checked(path, pgs_id=pgs_id)
+        if is_published_id(headers["pgs_id"]):
+            raise PgsError(
+                "Published non-PGS-Catalog scores must be opened through "
+                "ScoringFile.open_published."
+            )
+        if pgs_id is not None:
+            check_id(pgs_id)
         metadata = catalog.get(headers["pgs_id"])
+        return cls._bind_metadata(
+            path,
+            before,
+            headers,
+            columns,
+            metadata,
+            catalog.source,
+            expected_build=expected_build,
+            license_authority="pgs_all_metadata_scores.csv: License/Terms of Use",
+        )
+
+    @classmethod
+    def open_published(
+        cls,
+        path: Path,
+        *,
+        manifest_source: str,
+        license_id: str,
+        metadata_source: Mapping[str, Any],
+        pgs_id: str | None = None,
+        expected_build: str | None = "GRCh37",
+    ) -> ScoringFile:
+        """Open a published non-PGS-Catalog scoring file whose terms come from the manifest."""
+        before, headers, columns = cls._open_checked(path, pgs_id=pgs_id)
+        if not is_published_id(headers["pgs_id"]):
+            raise PgsError("open_published requires a PUB_... score identifier.")
+        declared_license = headers.get("license", "").strip()
+        if declared_license and declared_license != license_id:
+            raise PgsError("Scoring header licence disagrees with the reference manifest.")
+        gwas_ancestry = headers.get("gwas_ancestry", "").strip()
+        if not gwas_ancestry:
+            raise PgsError("Published scoring file lacks declared GWAS ancestry distribution.")
+        metadata = published_metadata(
+            headers["pgs_id"],
+            license_id=license_id,
+            original_build=headers["genome_build"],
+            variants_number=int(headers["variants_number"]),
+            gwas_ancestry=gwas_ancestry,
+            name=headers.get("pgs_name", ""),
+            trait=headers.get("trait_reported", ""),
+            doi=headers.get("citation_doi", ""),
+        )
+        return cls._bind_metadata(
+            path,
+            before,
+            headers,
+            columns,
+            metadata,
+            metadata_source,
+            expected_build=expected_build,
+            license_authority=f"manifest.yaml: {manifest_source} ({license_id})",
+        )
+
+    @classmethod
+    def _bind_metadata(
+        cls,
+        path: Path,
+        before: Mapping[str, Any],
+        headers: Mapping[str, str],
+        columns: tuple[str, ...],
+        metadata: ScoreMetadata,
+        metadata_source: Mapping[str, Any],
+        *,
+        expected_build: str | None,
+        license_authority: str,
+    ) -> ScoringFile:
         if len(metadata.records) == 1:
             row = metadata.records[0]
             original = row.get("Original Genome Build", "")
@@ -248,7 +344,7 @@ class ScoringFile:
             count = row.get("Number of Variants", "")
             if count and (not count.isdecimal() or int(count) != int(headers["variants_number"])):
                 raise PgsError("Metadata and scoring file disagree on variant count.")
-        result = cls(path, headers, columns, before, metadata, catalog.source)
+        result = cls(path, headers, columns, before, metadata, metadata_source, license_authority)
         if expected_build is not None and result.build != expected_build:
             raise PgsError("Scoring coordinates do not match the requested genome build.")
         return result
@@ -300,7 +396,7 @@ class ScoringFile:
             "scoring_source": dict(self.source),
             "metadata_source": dict(self.metadata_source),
             "metadata": self.metadata.to_json(),
-            "license_authority": "pgs_all_metadata_scores.csv: License/Terms of Use",
+            "license_authority": self.license_authority,
             "scoring_implemented": True,
             "score_computed": False,
         }

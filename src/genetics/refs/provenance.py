@@ -7,6 +7,7 @@ validation shared across every post-download transform in :mod:`genetics.refs`.
 
 from __future__ import annotations
 
+import gzip
 import hashlib
 import json
 import os
@@ -182,6 +183,17 @@ _STEPS: tuple[Step, ...] = (
         optional_params=("input",),
         implemented=True,
         milestone="M9.1",
+    ),
+    Step(
+        name="build_codd2021_ltl_score",
+        summary=(
+            "Extract Codd et al. 2021 Supplementary Table 1 LTL sentinels "
+            "into a format-2.0 scoring file."
+        ),
+        required_params=("input", "output"),
+        implemented=True,
+        milestone="v1.2",
+        workspace_multiplier=1.0,
     ),
     Step(
         name="parse_pharmgkb_annotations",
@@ -527,6 +539,20 @@ def _artifact_rows(output: Path) -> int:
                 from genetics.pgx.sources import validate_source
 
                 return validate_source(payload)
+        if output.suffixes[-2:] == [".txt", ".gz"]:
+            with gzip.open(output, "rt", encoding="utf-8-sig", newline="") as handle:
+                saw_header = False
+                count = 0
+                for line in handle:
+                    if line.startswith("#"):
+                        continue
+                    if not saw_header:
+                        saw_header = True
+                        continue
+                    count += 1
+                if not saw_header:
+                    raise ProcessError("Scoring artifact has no column header")
+                return count
         if output.suffix == ".pgen":
             from genetics.refs.panels import _companion, _pvar_variants
 

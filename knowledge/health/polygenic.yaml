@@ -100,3 +100,70 @@ cards:
       - "The catalogue aggregates discovery ancestry without exact shares. Portability therefore retains an indeterminate share rather than granting full ancestry match."
       - "No applicable absolute baseline or complete decile risks, or published within-family attenuation, are assigned."
       - "The reference-position interval reflects reference sample size, not uncertainty in disease risk; blood pressure, lipids, smoking and age are not inferred."
+
+  - id: leukocyte_telomere_length_codd2021
+    section: physical_health
+    kind: polygenic
+    title: Leukocyte telomere length polygenic proxy
+    pgs: {id: PUB_CODD2021_LTL_195, source: codd2021_ltl_sentinels_grch37}
+    trait: genetically predicted leukocyte telomere length (proxy, not a measurement)
+    summary: >-
+      A genetic proxy for leukocyte telomere length built from 195 genome-wide
+      significant sentinel variants in UK Biobank (Codd et al. 2021). Higher
+      values reflect inherited predisposition toward longer leukocyte telomeres;
+      this is not a measurement of your actual telomere length.
+    detail: >-
+      Codd et al. measured leukocyte telomere length (LTL, log-transformed and
+      Z-standardized qPCR T/S ratio) in 472,174 UK Biobank participants and ran
+      GWAS and exact joint conditional modeling (BOLT-LMM, MAF >= 0.1%, INFO >= 0.3)
+      in 464,716 participants across 19.4 million imputed variants. Supplementary
+      Table 1 lists 197 conditionally independent sentinel variants (P < 8.31e-9),
+      including two HBB locus variants (rs1609812 and rs334, locus NA) that the
+      authors identified as a technical artifact of using HBB as the qPCR control
+      gene and excluded from downstream analyses. This score excludes those two
+      HBB rows and sums the remaining 195 sentinels (191 autosomal, 4 on
+      chromosome X) weighted by their exact joint conditional betas (Ejoint, in SD
+      of log-transformed Z-standardized LTL per A1 allele). Collectively, the
+      conditionally independent genome-wide significant variants explained 4.54%
+      of LTL variance in UK Biobank (total genome-wide SNP heritability 8.1%,
+      SD 0.26), leaving about 95.5% of variance unexplained by these sentinels.
+      That 4.54% figure was estimated within the UK Biobank discovery cohort
+      rather than an independent external cohort. This card is strictly a genetic
+      predisposition proxy (AGENTS.md 3.2): physical telomere length shortens with
+      age and varies by tissue, cell type, and environment, and cannot be measured
+      from a genotyping array. No kilobase length, T/S ratio, biological-age
+      conversion, clinical risk cutoff, or within-family attenuation estimate is
+      assigned here.
+    evidence:
+      tier: gwas
+      effect:
+        measure: percent_variance_explained
+        value: 4.54
+        context: >-
+          Codd 2021 (Nature Genetics, UK Biobank): 4.54% of log-transformed
+          Z-standardized leukocyte telomere length variance explained by the
+          conditionally independent genome-wide significant sentinel variants
+          (estimated in unrelated UK Biobank participants with autosomal and
+          X-chromosome data; GWAS N=464,716). Higher score means genetically
+          predicted longer LTL. About 95.5% of variance is unexplained, and
+          this is a discovery-cohort variance-explained estimate rather than
+          independent external replication.
+      sample_size: 464716
+      ancestry: [MULTI]
+      replication: same_cohort
+    citations:
+      - type: doi
+        id: 10.1038/s41588-021-00944-6
+        title: Polygenic basis and biomedical consequences of telomere length variation
+      - type: pmid
+        id: "34611362"
+        title: Polygenic basis and biomedical consequences of telomere length variation
+      - type: url
+        id: https://static-content.springer.com/esm/art%3A10.1038%2Fs41588-021-00944-6/MediaObjects/41588_2021_944_MOESM4_ESM.xlsx
+        title: Codd et al. 2021 Supplementary Tables 1-14 (Supplementary Table 1 sentinel weights, GRCh37)
+    caveats:
+      - "This is a polygenic proxy for inherited predisposition, not a physical measurement of your telomere length; actual telomere length shortens with age and varies across tissues and cells."
+      - "The 4.54% variance explained was estimated within the UK Biobank discovery cohort rather than an independent replication cohort, so out-of-sample accuracy may be lower."
+      - "The two HBB locus variants (rs1609812, rs334) in Supplementary Table 1 are excluded because Codd et al. identified them as technical artifacts of the qPCR control gene."
+      - "The UK Biobank GWAS pooled predominantly European participants with smaller non-European groups without per-ancestry shares in Supplementary Table 1, so portability retains an indeterminate share rather than granting full ancestry match."
+      - "No physical telomere length (kb or T/S ratio), biological-age estimate, absolute disease risk, or within-family attenuation is assigned to these weights."

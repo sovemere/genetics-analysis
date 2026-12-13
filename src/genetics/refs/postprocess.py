@@ -210,6 +210,78 @@ def _run_pgs_licenses(
     return ProcessResult(declared.step, ProcessStatus.CREATED, output_name, len(catalog.scores))
 
 
+def _run_codd2021_ltl_score(
+    declared: PostProcess,
+    source: Source,
+    source_dir: Path,
+    input_name: str,
+    *,
+    verify_only: bool,
+    input_sha256: str,
+) -> ProcessResult:
+    from genetics.pgs.catalog import PgsError, fingerprint
+    from genetics.pgs.published import build_codd2021_scoring_file
+    from genetics.pgs.scoring import ScoringFile
+
+    output_name = str(declared.params["output"])
+    output = _inside(source_dir, output_name, label="output")
+    input_path = _inside(source_dir, input_name, label="input")
+    expected = _expected_provenance(declared, input_path, input_sha256)
+    if not input_path.is_file():
+        return ProcessResult(
+            declared.step,
+            ProcessStatus.FAILED,
+            output_name,
+            detail="Missing Codd 2021 supplementary tables workbook.",
+        )
+    if output.is_file():
+        try:
+            validate_provenance(output, expected=expected)
+            summary = ScoringFile.open_published(
+                output,
+                manifest_source=source.id,
+                license_id=source.license_id,
+                metadata_source=fingerprint(input_path),
+            ).inspect()
+        except (PgsError, ProcessError):
+            if verify_only:
+                return ProcessResult(
+                    declared.step,
+                    ProcessStatus.FAILED,
+                    output_name,
+                    detail="Invalid derived Codd 2021 LTL scoring file.",
+                )
+        else:
+            return ProcessResult(
+                declared.step,
+                ProcessStatus.VERIFIED if verify_only else ProcessStatus.ALREADY_PRESENT,
+                output_name,
+                int(summary["rows"]),
+            )
+    if verify_only:
+        return ProcessResult(
+            declared.step,
+            ProcessStatus.PENDING,
+            output_name,
+            detail="Codd 2021 LTL score not built yet; run refs fetch for this source.",
+        )
+    if _provenance._sha256(input_path) != input_sha256:
+        raise ProcessError("Codd 2021 supplementary workbook differs from the verified download.")
+    try:
+        rows = build_codd2021_scoring_file(input_path, output)
+        _write_provenance(output, expected, rows)
+        validate_provenance(output, expected=expected)
+        ScoringFile.open_published(
+            output,
+            manifest_source=source.id,
+            license_id=source.license_id,
+            metadata_source=fingerprint(input_path),
+        ).inspect()
+    except PgsError as exc:
+        raise ProcessError(str(exc)) from exc
+    return ProcessResult(declared.step, ProcessStatus.CREATED, output_name, rows)
+
+
 def run(
     source: Source,
     *,
@@ -327,6 +399,15 @@ def run(
             if declared.step == "parse_pgs_score_licenses":
                 result = _run_pgs_licenses(
                     declared,
+                    source_dir,
+                    input_name,
+                    verify_only=verify_only,
+                    input_sha256=input_sha256,
+                )
+            elif declared.step == "build_codd2021_ltl_score":
+                result = _run_codd2021_ltl_score(
+                    declared,
+                    source,
                     source_dir,
                     input_name,
                     verify_only=verify_only,
@@ -533,6 +614,7 @@ def assert_registry_is_honest() -> None:
         "convert_to_bref3",
         "prepare_genetic_maps",
         "parse_pgs_score_licenses",
+        "build_codd2021_ltl_score",
         "parse_pharmgkb_annotations",
         "parse_cpic_database",
     }

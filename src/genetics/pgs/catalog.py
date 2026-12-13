@@ -29,10 +29,58 @@ class PgsError(ValueError):
     """A public score or its metadata cannot be interpreted reliably."""
 
 
+PUBLISHED_ID_RE = re.compile(r"^PUB_[A-Z0-9]+(?:_[A-Z0-9]+)+$")
+
+
 def check_id(value: str) -> str:
     if not re.fullmatch(r"PGS[0-9]{6}", value):
         raise PgsError("Expected a PGS identifier in the form PGS followed by six digits.")
     return value
+
+
+def is_published_id(value: str) -> bool:
+    return bool(PUBLISHED_ID_RE.fullmatch(value))
+
+
+def check_score_id(value: str) -> str:
+    if re.fullmatch(r"PGS[0-9]{6}", value) or is_published_id(value):
+        return value
+    raise PgsError(
+        "Expected a PGS Catalog identifier (PGS######) or published score identifier (PUB_...)."
+    )
+
+
+def published_metadata(
+    pgs_id: str,
+    *,
+    license_id: str,
+    original_build: str,
+    variants_number: int,
+    gwas_ancestry: str,
+    name: str = "",
+    trait: str = "",
+    doi: str = "",
+) -> ScoreMetadata:
+    """Authoritative metadata row for a published non-PGS-Catalog score.
+
+    Carries the same column names as ``pgs_all_metadata_scores.csv`` so licence checking
+    and M9.5 ancestry portability apply the exact same rules without special cases.
+    """
+    if not is_published_id(pgs_id):
+        raise PgsError("Published score metadata requires a PUB_... identifier.")
+    row: dict[str, str] = {
+        ID_COLUMN: pgs_id,
+        "PGS Name": name,
+        "Reported Trait": trait,
+        "Original Genome Build": original_build,
+        "Number of Variants": str(variants_number),
+        "Publication (doi)": doi,
+        "Ancestry Distribution (%) - Source of Variant Associations (GWAS)": gwas_ancestry,
+        "Ancestry Distribution (%) - Score Development/Training": "",
+        "Ancestry Distribution (%) - PGS Evaluation": "",
+        TERMS_COLUMN: license_id,
+    }
+    return ScoreMetadata(pgs_id, (row,))
 
 
 def fingerprint(path: Path) -> dict[str, Any]:

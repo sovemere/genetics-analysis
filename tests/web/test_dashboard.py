@@ -258,10 +258,15 @@ def test_every_empty_section_says_why_on_the_page(client: TestClient, saved: Pat
     from genetics.run.store import open_run
 
     body = client.get("/").text
-    reasons = reads.empty_reasons(open_run(saved).cards)
+    bundle = open_run(saved)
+    reasons = reads.empty_reasons(bundle.cards)
     empty = {name: reason for name, reason in reasons.items() if reason is not None}
     assert len(empty) >= 12
     for name, reason in empty.items():
+        if name == "pharmacogenomics" and bundle.pgx:
+            # Pharmacogenomics renders saved PGx gene faces in place of the empty-cards notice.
+            assert "Inspect saved pharmacogenomics calls" in body
+            continue
         assert escape(reason) in body, name
     assert "Not built yet" not in body and "roadmap M5" not in body
 

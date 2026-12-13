@@ -34,7 +34,7 @@ from genetics.imputation.dosages import DosageRecord
 from genetics.ingest.schema import GenotypeTable
 from genetics.paths import reference_lock, reference_manifest, references_dir
 from genetics.pgs.cards import assemble_polygenic_card
-from genetics.pgs.catalog import Catalog, PgsError, fingerprint
+from genetics.pgs.catalog import Catalog, PgsError, fingerprint, is_published_id
 from genetics.pgs.engine import DosageIndex, index_dosages, score
 from genetics.pgs.records import ScoreRecords
 from genetics.pgs.reference import (
@@ -48,7 +48,7 @@ from genetics.pgs.scoring import ScoringFile
 from genetics.qc.report import InferredSex
 from genetics.refs import lock as refs_lock
 from genetics.refs import manifest as refs_manifest
-from genetics.refs.postprocess import ProcessError
+from genetics.refs.postprocess import ProcessError, _expected_provenance, validate_provenance
 
 
 @dataclass(frozen=True)
@@ -74,19 +74,51 @@ def locate_scoring_file(card: Card, root: Path) -> Path | str:
         source = refs_manifest.load(reference_manifest()).get(card.pgs.source)
     except refs_manifest.ManifestError:
         return f"The reference manifest has no source {card.pgs.source!r}."
-    files = [f for f in source.files if f.filename.startswith(card.pgs.pgs_id)]
-    if len(files) != 1:
-        raise PgsError(f"Manifest source {card.pgs.source!r} must hold exactly one scoring file.")
-    path = root / card.pgs.source / files[0].filename
     try:
         locked = refs_lock.read(root / reference_lock().name).sources.get(card.pgs.source)
     except (refs_lock.LockError, OSError, UnicodeDecodeError) as exc:
         raise PgsError("The reference lock cannot be read.") from exc
-    if locked is None or files[0].filename not in locked.files or not path.is_file():
-        return f"The {card.pgs.pgs_id} scoring file is not fetched and locked. {fetch}."
-    if fingerprint(path)["sha256"] != locked.files[files[0].filename].sha256:
-        raise PgsError(f"The {card.pgs.pgs_id} scoring file does not match its lock; refetch it.")
-    return path
+    files = [f for f in source.files if f.filename.startswith(card.pgs.pgs_id)]
+    if len(files) == 1:
+        path = root / card.pgs.source / files[0].filename
+        if locked is None or files[0].filename not in locked.files or not path.is_file():
+            return f"The {card.pgs.pgs_id} scoring file is not fetched and locked. {fetch}."
+        if fingerprint(path)["sha256"] != locked.files[files[0].filename].sha256:
+            raise PgsError(
+                f"The {card.pgs.pgs_id} scoring file does not match its lock; refetch it."
+            )
+        return path
+    derived = [
+        step
+        for step in source.post_process
+        if isinstance(step.params.get("output"), str)
+        and str(step.params["output"]).startswith(card.pgs.pgs_id)
+    ]
+    if len(files) == 0 and len(derived) == 1:
+        step = derived[0]
+        input_name = str(step.params.get("input", ""))
+        output_name = str(step.params["output"])
+        input_path = root / card.pgs.source / input_name
+        output_path = root / card.pgs.source / output_name
+        if locked is None or input_name not in locked.files or not input_path.is_file():
+            return f"The {card.pgs.pgs_id} scoring source is not fetched and locked. {fetch}."
+        locked_sha = locked.files[input_name].sha256
+        if fingerprint(input_path)["sha256"] != locked_sha:
+            raise PgsError(
+                f"The {card.pgs.pgs_id} scoring source does not match its lock; refetch it."
+            )
+        if not output_path.is_file():
+            return f"The {card.pgs.pgs_id} scoring file is not built yet. {fetch}."
+        try:
+            validate_provenance(
+                output_path, expected=_expected_provenance(step, input_path, locked_sha)
+            )
+        except ProcessError as exc:
+            raise PgsError(
+                f"The derived {card.pgs.pgs_id} scoring file failed provenance verification: {exc}"
+            ) from exc
+        return output_path
+    raise PgsError(f"Manifest source {card.pgs.source!r} must hold exactly one scoring file.")
 
 
 @dataclass
@@ -122,24 +154,45 @@ class PolygenicStage:
                 )
         for card in cards:
             assert card.pgs is not None
-            if catalog is None:
+            published = is_published_id(card.pgs.pgs_id)
+            if not published and catalog is None:
                 self.prepared[card.id] = Prepared(card, reason=catalog_reason)
                 continue
             located = locate_scoring_file(card, root)
             if isinstance(located, str):
                 self.prepared[card.id] = Prepared(card, reason=located)
                 continue
-            if card.pgs.pgs_id not in catalog.scores:
-                # Absent, not wrong: a metadata release older than the card. One card's
-                # missing row must not abort every other finding in the run (M9.6 review).
-                self.prepared[card.id] = Prepared(
-                    card,
-                    reason=f"The fetched PGS Catalog metadata has no row for {card.pgs.pgs_id}; "
-                    "it predates the score or was not refreshed. "
-                    "`genetics refs fetch --only pgs_catalog_metadata`.",
+            if published:
+                source = refs_manifest.load(reference_manifest()).get(card.pgs.source)
+                meta_path = located
+                for step in source.post_process:
+                    if str(step.params.get("output", "")) == located.name and step.params.get(
+                        "input"
+                    ):
+                        meta_path = root / card.pgs.source / str(step.params["input"])
+                        break
+                scoring = ScoringFile.open_published(
+                    located,
+                    manifest_source=source.id,
+                    license_id=source.license_id,
+                    metadata_source=fingerprint(meta_path),
+                    pgs_id=card.pgs.pgs_id,
                 )
-                continue
-            scoring = ScoringFile.open(located, catalog, pgs_id=card.pgs.pgs_id)
+            else:
+                assert catalog is not None
+                if card.pgs.pgs_id not in catalog.scores:
+                    # Absent, not wrong: a metadata release older than the card. One card's
+                    # missing row must not abort every other finding in the run (M9.6 review).
+                    self.prepared[card.id] = Prepared(
+                        card,
+                        reason=(
+                            f"The fetched PGS Catalog metadata has no row for {card.pgs.pgs_id}; "
+                            "it predates the score or was not refreshed. "
+                            "`genetics refs fetch --only pgs_catalog_metadata`."
+                        ),
+                    )
+                    continue
+                scoring = ScoringFile.open(located, catalog, pgs_id=card.pgs.pgs_id)
             terms = scoring.metadata.license
             if terms.status != "permissive":
                 # `genetics pgs score --allow-restricted` is the explicit opt-in; a run has none.

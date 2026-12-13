@@ -424,7 +424,7 @@ class CarrierDeclaration:
 # Polygenic cards (M9.6)
 # ---------------------------------------------------------------------------
 
-_PGS_ID_RE: Final[re.Pattern[str]] = re.compile(r"^PGS[0-9]{6}$")
+_PGS_ID_RE: Final[re.Pattern[str]] = re.compile(r"^(?:PGS[0-9]{6}|PUB_[A-Z0-9]+(?:_[A-Z0-9]+)+)$")
 COMPUTATION_SECTIONS: Final[dict[str, Section]] = {
     "long_roh": Section.GENOME_STRUCTURE,
     "neanderthal_f4": Section.GENOME_STRUCTURE,
@@ -477,7 +477,10 @@ class PgsDeclaration:
         pgs_id = str(_require(data, "id", where)).strip()
         source = str(_require(data, "source", where)).strip()
         if not _PGS_ID_RE.fullmatch(pgs_id):
-            raise CardError(f"{where}: id must be a PGS Catalog score ID such as PGS000001")
+            raise CardError(
+                f"{where}: id must be a PGS Catalog score ID such as PGS000001 "
+                "or a published score ID such as PUB_CODD2021_LTL_195"
+            )
         if not _ID_RE.fullmatch(source):
             raise CardError(f"{where}: source must name a reference manifest entry id")
         return cls(pgs_id, source)
