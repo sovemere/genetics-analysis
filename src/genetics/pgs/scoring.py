@@ -239,14 +239,23 @@ class ScoringFile:
         if pgs_id is not None and check_score_id(pgs_id) != headers["pgs_id"]:
             raise PgsError("Requested score ID disagrees with the scoring header.")
         named = re.fullmatch(
-            r"(PGS[0-9]{6}|PUB_[A-Z0-9]+(?:_[A-Z0-9]+)+)(?:_(?:hmPOS_)?(GRCh37|GRCh38))?\.txt(?:\.gz)?",
+            r"(PGS[0-9]{6}|PUB_[A-Z0-9]+(?:_[A-Z0-9]+)+)"
+            r"(?:_(hmPOS_)?(GRCh37|GRCh38))?\.txt(?:\.gz)?",
             path.name,
         )
-        effective_build = headers.get("HmPOS_build", headers["genome_build"])
-        if named and (
-            named[1] != headers["pgs_id"] or (named[2] is not None and named[2] != effective_build)
-        ):
-            raise PgsError("Scoring filename disagrees with declared score or harmonized build.")
+        if named:
+            named_id, is_hmpos, named_build = named[1], named[2], named[3]
+            expected_named_build = (
+                headers.get("HmPOS_build")
+                if is_hmpos is not None
+                else headers.get("HmPOS_build", headers["genome_build"])
+            )
+            if named_id != headers["pgs_id"] or (
+                named_build is not None and named_build != expected_named_build
+            ):
+                raise PgsError(
+                    "Scoring filename disagrees with declared score or harmonized build."
+                )
         return before, headers, columns
 
     @classmethod
@@ -294,8 +303,8 @@ class ScoringFile:
         if not is_published_id(headers["pgs_id"]):
             raise PgsError("open_published requires a PUB_... score identifier.")
         declared_license = headers.get("license", "").strip()
-        if declared_license and declared_license != license_id:
-            raise PgsError("Scoring header licence disagrees with the reference manifest.")
+        if not declared_license or declared_license != license_id:
+            raise PgsError("Scoring header licence is missing or disagrees with the manifest.")
         gwas_ancestry = headers.get("gwas_ancestry", "").strip()
         if not gwas_ancestry:
             raise PgsError("Published scoring file lacks declared GWAS ancestry distribution.")

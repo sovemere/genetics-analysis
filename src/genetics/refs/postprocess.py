@@ -220,7 +220,7 @@ def _run_codd2021_ltl_score(
     input_sha256: str,
 ) -> ProcessResult:
     from genetics.pgs.catalog import PgsError, fingerprint
-    from genetics.pgs.published import build_codd2021_scoring_file
+    from genetics.pgs.published import CODD2021_PGS_ID, build_codd2021_scoring_file
     from genetics.pgs.scoring import ScoringFile
 
     output_name = str(declared.params["output"])
@@ -242,14 +242,15 @@ def _run_codd2021_ltl_score(
                 manifest_source=source.id,
                 license_id=source.license_id,
                 metadata_source=fingerprint(input_path),
+                pgs_id=CODD2021_PGS_ID,
             ).inspect()
-        except (PgsError, ProcessError):
+        except (PgsError, ProcessError) as exc:
             if verify_only:
                 return ProcessResult(
                     declared.step,
                     ProcessStatus.FAILED,
                     output_name,
-                    detail="Invalid derived Codd 2021 LTL scoring file.",
+                    detail=f"Invalid derived Codd 2021 LTL scoring file: {exc}",
                 )
         else:
             return ProcessResult(
@@ -276,6 +277,7 @@ def _run_codd2021_ltl_score(
             manifest_source=source.id,
             license_id=source.license_id,
             metadata_source=fingerprint(input_path),
+            pgs_id=CODD2021_PGS_ID,
         ).inspect()
     except PgsError as exc:
         raise ProcessError(str(exc)) from exc

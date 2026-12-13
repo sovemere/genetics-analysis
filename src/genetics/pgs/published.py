@@ -29,6 +29,9 @@ that GWAS subset in Supplementary Table 1; portability therefore retains an inde
 share rather than inventing a split."""
 
 _SHEET_NS: Final = {"m": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
+_REL_NS: Final = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+_PKG_REL_NS: Final = {"r": "http://schemas.openxmlformats.org/package/2006/relationships"}
+_EXPECTED_SHEET_NAME: Final = "Supplementary Table 1"
 _ALLELE_RE: Final = re.compile(r"^[ACGT]+$")
 _RSID_RE: Final = re.compile(r"^rs[1-9][0-9]*$")
 _WEIGHT_RE: Final = re.compile(r"^\s*([+-]?\d+(?:\.\d+)?)\s*\(")
@@ -46,8 +49,31 @@ def _col_index(cell_ref: str) -> int:
     return index - 1
 
 
+def _resolve_sheet1_path(archive: zipfile.ZipFile) -> str:
+    """Resolve ``Supplementary Table 1`` from workbook metadata when present."""
+    names = set(archive.namelist())
+    if "xl/workbook.xml" not in names:
+        return "xl/worksheets/sheet1.xml"
+    wb = ET.fromstring(archive.read("xl/workbook.xml"))
+    sheets = wb.findall(".//m:sheet", _SHEET_NS)
+    target_sheet = next(
+        (s for s in sheets if s.attrib.get("name", "").strip() == _EXPECTED_SHEET_NAME),
+        None,
+    )
+    if target_sheet is None:
+        raise PgsError(f"Workbook has no sheet named {_EXPECTED_SHEET_NAME!r}.")
+    rel_id = target_sheet.attrib.get(f"{{{_REL_NS}}}id")
+    if rel_id and "xl/_rels/workbook.xml.rels" in names:
+        rels = ET.fromstring(archive.read("xl/_rels/workbook.xml.rels"))
+        for rel in rels.findall("r:Relationship", _PKG_REL_NS):
+            if rel.attrib.get("Id") == rel_id:
+                target = rel.attrib.get("Target", "").lstrip("/")
+                return target if target.startswith("xl/") else f"xl/{target}"
+    return "xl/worksheets/sheet1.xml"
+
+
 def _read_xlsx_sheet1(path: Path) -> list[list[str]]:
-    """Read Supplementary Table 1 (first worksheet) using stdlib XML parsing only."""
+    """Read Supplementary Table 1 using stdlib XML parsing only."""
     try:
         with zipfile.ZipFile(path) as archive:
             shared: list[str] = []
@@ -55,11 +81,11 @@ def _read_xlsx_sheet1(path: Path) -> list[list[str]]:
                 sst = ET.fromstring(archive.read("xl/sharedStrings.xml"))
                 for si in sst.findall("m:si", _SHEET_NS):
                     shared.append("".join(t.text or "" for t in si.findall(".//m:t", _SHEET_NS)))
-            sheet_xml = archive.read("xl/worksheets/sheet1.xml")
+            sheet_path = _resolve_sheet1_path(archive)
+            root = ET.fromstring(archive.read(sheet_path))
     except (OSError, KeyError, zipfile.BadZipFile, ET.ParseError) as exc:
         raise PgsError(f"Cannot read Codd 2021 Supplementary Table 1 workbook: {exc}") from exc
 
-    root = ET.fromstring(sheet_xml)
     rows: list[list[str]] = []
     for row in root.findall(".//m:sheetData/m:row", _SHEET_NS):
         cells: dict[int, str] = {}
@@ -70,7 +96,12 @@ def _read_xlsx_sheet1(path: Path) -> list[list[str]]:
             inline_el = cell.find("m:is", _SHEET_NS)
             if value_el is not None and value_el.text is not None:
                 if cell_type == "s":
-                    cells[idx] = shared[int(value_el.text)]
+                    try:
+                        cells[idx] = shared[int(value_el.text)]
+                    except (ValueError, IndexError) as exc:
+                        raise PgsError(
+                            f"Invalid shared string index {value_el.text!r} in workbook."
+                        ) from exc
                 else:
                     cells[idx] = value_el.text
             elif inline_el is not None:
@@ -124,7 +155,7 @@ def extract_codd2021_rows(xlsx_path: Path) -> list[tuple[str, str, str, str, str
         raise PgsError("Codd 2021 Supplementary Table 1 lacks expected header columns.")
 
     extracted: list[tuple[str, str, str, str, str, str]] = []
-    seen_loci: set[tuple[str, str, str, str]] = set()
+    seen_loci: set[tuple[str, str, tuple[str, str]]] = set()
     current_locus = ""
     current_gene = ""
     excluded_hbb: set[str] = set()
@@ -139,7 +170,8 @@ def extract_codd2021_rows(xlsx_path: Path) -> list[tuple[str, str, str, str, str
 
         if field("Locus"):
             current_locus = field("Locus")
-        if field("GENE"):
+            current_gene = field("GENE")
+        elif field("GENE"):
             current_gene = field("GENE")
 
         snp = field("Sentinel snp")
@@ -168,7 +200,8 @@ def extract_codd2021_rows(xlsx_path: Path) -> list[tuple[str, str, str, str, str
 
         weight = _parse_ejoint_beta(field("Beta (95% CI) Ejoint"), f"{line_no} ({snp})")
         rsid = snp if _RSID_RE.fullmatch(snp) else ""
-        key = (chrom, pos, a1, a2)
+        allele_pair = (a1, a2) if a1 <= a2 else (a2, a1)
+        key = (chrom, pos, allele_pair)
         if key in seen_loci:
             raise PgsError(f"Codd 2021 row {line_no} ({snp}): duplicate variant {key}.")
         seen_loci.add(key)
@@ -176,6 +209,12 @@ def extract_codd2021_rows(xlsx_path: Path) -> list[tuple[str, str, str, str, str
 
     if not extracted:
         raise PgsError("Codd 2021 Supplementary Table 1 yielded no score variants.")
+    missing_hbb = sorted(_HBB_EXCLUDED - excluded_hbb)
+    if missing_hbb:
+        raise PgsError(
+            "Codd 2021 Supplementary Table 1 did not contain the expected HBB artifact rows "
+            f"to exclude: {', '.join(missing_hbb)}."
+        )
     return extracted
 
 

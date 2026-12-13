@@ -311,6 +311,8 @@ def _lint_pgs_source(card: Card) -> list[LintIssue]:
                 card.id,
             )
         ]
+    from genetics.pgs.catalog import is_published_id
+
     direct = [f.filename for f in source.files if f.filename.startswith(card.pgs.pgs_id)]
     derived = [
         str(step.params["output"])
@@ -318,11 +320,21 @@ def _lint_pgs_source(card: Card) -> list[LintIssue]:
         if isinstance(step.params.get("output"), str)
         and str(step.params["output"]).startswith(card.pgs.pgs_id)
     ]
-    if not direct and not derived:
+    if len(direct) + len(derived) != 1:
         return [
             LintIssue(
                 "pgs-source-mismatch",
-                f"manifest source {card.pgs.source!r} fetches no {card.pgs.pgs_id} file",
+                f"manifest source {card.pgs.source!r} must declare exactly one "
+                f"{card.pgs.pgs_id} file",
+                card.id,
+            )
+        ]
+    if is_published_id(card.pgs.pgs_id) and not source.license.authoritative:
+        return [
+            LintIssue(
+                "pgs-source-license",
+                f"published score {card.pgs.pgs_id} requires an authoritative manifest licence "
+                f"(got {source.license_id!r})",
                 card.id,
             )
         ]

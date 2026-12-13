@@ -9,7 +9,8 @@ from typing import Annotated
 import typer
 
 from genetics.cli import contract
-from genetics.pgs.catalog import Catalog, PgsError, fingerprint, is_published_id
+from genetics.pgs.catalog import Catalog, PgsError, is_published_id
+from genetics.pgs.runner import open_verified_published
 from genetics.pgs.scoring import ScoringFile
 from genetics.refs.postprocess import ProcessError
 
@@ -21,40 +22,11 @@ def _open_scoring(
     pgs_id: str | None = None,
     expected_build: str | None = "GRCh37",
 ) -> ScoringFile:
-    from genetics.paths import reference_manifest
-    from genetics.refs import manifest as refs_manifest
-
     if metadata is None:
         _, headers, _ = ScoringFile._open_checked(scoring_file, pgs_id=pgs_id)
         if is_published_id(headers["pgs_id"]):
-            loaded = refs_manifest.load(reference_manifest())
-            for source in loaded.sources:
-                matched_output = next(
-                    (
-                        step
-                        for step in source.post_process
-                        if str(step.params.get("output", "")) == scoring_file.name
-                    ),
-                    None,
-                )
-                matched_file = any(item.filename == scoring_file.name for item in source.files)
-                if matched_output is not None or matched_file:
-                    meta_path = scoring_file
-                    if matched_output is not None and matched_output.params.get("input"):
-                        candidate = scoring_file.parent / str(matched_output.params["input"])
-                        if candidate.is_file():
-                            meta_path = candidate
-                    return ScoringFile.open_published(
-                        scoring_file,
-                        manifest_source=source.id,
-                        license_id=source.license_id,
-                        metadata_source=fingerprint(meta_path),
-                        pgs_id=pgs_id,
-                        expected_build=expected_build,
-                    )
-            raise PgsError(
-                f"Published scoring file {scoring_file.name!r} has no matching source "
-                "in manifest.yaml."
+            return open_verified_published(
+                scoring_file, pgs_id=pgs_id, expected_build=expected_build
             )
     catalog = (
         Catalog.default()

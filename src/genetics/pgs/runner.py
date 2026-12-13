@@ -48,7 +48,12 @@ from genetics.pgs.scoring import ScoringFile
 from genetics.qc.report import InferredSex
 from genetics.refs import lock as refs_lock
 from genetics.refs import manifest as refs_manifest
-from genetics.refs.postprocess import ProcessError, _expected_provenance, validate_provenance
+from genetics.refs.postprocess import (
+    ProcessError,
+    _expected_provenance,
+    _inside,
+    validate_provenance,
+)
 
 
 @dataclass(frozen=True)
@@ -96,10 +101,18 @@ def locate_scoring_file(card: Card, root: Path) -> Path | str:
     ]
     if len(files) == 0 and len(derived) == 1:
         step = derived[0]
-        input_name = str(step.params.get("input", ""))
+        input_name = str(step.params.get("input", "")).strip()
         output_name = str(step.params["output"])
-        input_path = root / card.pgs.source / input_name
-        output_path = root / card.pgs.source / output_name
+        if not input_name:
+            raise PgsError(
+                f"Manifest source {card.pgs.source!r} derived step lacks an input filename."
+            )
+        source_dir = root / card.pgs.source
+        try:
+            input_path = _inside(source_dir, input_name, label="input")
+            output_path = _inside(source_dir, output_name, label="output")
+        except ProcessError as exc:
+            raise PgsError(str(exc)) from exc
         if locked is None or input_name not in locked.files or not input_path.is_file():
             return f"The {card.pgs.pgs_id} scoring source is not fetched and locked. {fetch}."
         locked_sha = locked.files[input_name].sha256
@@ -119,6 +132,99 @@ def locate_scoring_file(card: Card, root: Path) -> Path | str:
             ) from exc
         return output_path
     raise PgsError(f"Manifest source {card.pgs.source!r} must hold exactly one scoring file.")
+
+
+def open_verified_published(
+    path: Path,
+    *,
+    pgs_id: str | None = None,
+    expected_build: str | None = "GRCh37",
+    lock_path: Path | None = None,
+) -> ScoringFile:
+    """Open a published non-PGS-Catalog scoring file after lock and provenance verification."""
+    _, headers, _ = ScoringFile._open_checked(path, pgs_id=pgs_id)
+    resolved_id = headers["pgs_id"]
+    if not is_published_id(resolved_id):
+        raise PgsError("open_verified_published requires a PUB_... score identifier.")
+    manifest = refs_manifest.load(reference_manifest())
+    matches = []
+    for source in manifest.sources:
+        matched_step = next(
+            (
+                step
+                for step in source.post_process
+                if str(step.params.get("output", "")) == path.name
+                and str(step.params.get("output", "")).startswith(resolved_id)
+            ),
+            None,
+        )
+        matched_file = next(
+            (
+                item
+                for item in source.files
+                if item.filename == path.name and item.filename.startswith(resolved_id)
+            ),
+            None,
+        )
+        if matched_step is not None or matched_file is not None:
+            matches.append((source, matched_step, matched_file))
+    if len(matches) != 1:
+        raise PgsError(
+            f"Published scoring file {path.name!r} ({resolved_id}) must match exactly one "
+            "source in manifest.yaml."
+        )
+    source, matched_step, matched_file = matches[0]
+    if not source.license.authoritative:
+        raise PgsError(
+            f"Manifest source {source.id!r} does not carry an authoritative licence "
+            f"({source.license_id!r})."
+        )
+    candidate_lock = lock_path or (
+        path.parent.parent / reference_lock().name
+        if (path.parent.parent / reference_lock().name).is_file()
+        else reference_lock()
+    )
+    try:
+        locked = refs_lock.read(candidate_lock).sources.get(source.id)
+    except (refs_lock.LockError, OSError, UnicodeDecodeError) as exc:
+        raise PgsError("The reference lock cannot be read.") from exc
+    if matched_step is not None:
+        input_name = str(matched_step.params.get("input", "")).strip()
+        if not input_name:
+            raise PgsError(f"Manifest source {source.id!r} derived step lacks an input filename.")
+        input_path = _inside(path.parent, input_name, label="input")
+        if locked is None or input_name not in locked.files or not input_path.is_file():
+            raise PgsError(
+                f"Published scoring source {source.id!r} is not fetched and locked beside "
+                f"{path.name}."
+            )
+        locked_sha = locked.files[input_name].sha256
+        if fingerprint(input_path)["sha256"] != locked_sha:
+            raise PgsError(f"The {resolved_id} scoring source does not match its lock; refetch it.")
+        try:
+            validate_provenance(
+                path, expected=_expected_provenance(matched_step, input_path, locked_sha)
+            )
+        except ProcessError as exc:
+            raise PgsError(
+                f"The derived {resolved_id} scoring file failed provenance verification: {exc}"
+            ) from exc
+        meta_path = input_path
+    else:
+        assert matched_file is not None
+        if locked is None or matched_file.filename not in locked.files:
+            raise PgsError(f"Published scoring file {path.name!r} is not locked in manifest.lock.")
+        if fingerprint(path)["sha256"] != locked.files[matched_file.filename].sha256:
+            raise PgsError(f"The {resolved_id} scoring file does not match its lock; refetch it.")
+        meta_path = path
+    return ScoringFile.open_published(
+        path,
+        manifest_source=source.id,
+        license_id=source.license_id,
+        metadata_source=fingerprint(meta_path),
+        pgs_id=pgs_id or resolved_id,
+        expected_build=expected_build,
+    )
 
 
 @dataclass
@@ -164,6 +270,11 @@ class PolygenicStage:
                 continue
             if published:
                 source = refs_manifest.load(reference_manifest()).get(card.pgs.source)
+                if not source.license.authoritative:
+                    raise PgsError(
+                        f"Published score {card.pgs.pgs_id} requires an authoritative manifest "
+                        f"licence (got {source.license_id!r})."
+                    )
                 meta_path = located
                 for step in source.post_process:
                     if str(step.params.get("output", "")) == located.name and step.params.get(

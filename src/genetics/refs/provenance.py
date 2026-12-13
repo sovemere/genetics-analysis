@@ -13,6 +13,7 @@ import json
 import os
 import re
 import tempfile
+import zlib
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from enum import StrEnum
@@ -561,7 +562,14 @@ def _artifact_rows(output: Path) -> int:
             # swapped for one of a different length fails provenance, which hashing the
             # .pgen alone would never notice.
             return _pvar_variants(_companion(output, ".pvar"))
-    except (OSError, UnicodeError, json.JSONDecodeError, pl.exceptions.PolarsError) as exc:
+    except (
+        OSError,
+        EOFError,
+        zlib.error,
+        UnicodeError,
+        json.JSONDecodeError,
+        pl.exceptions.PolarsError,
+    ) as exc:
         raise ProcessError(f"{output.name}: cannot count artifact rows ({exc})") from exc
     raise ProcessError(f"{output.name}: unsupported provenance-bearing artifact format")
 

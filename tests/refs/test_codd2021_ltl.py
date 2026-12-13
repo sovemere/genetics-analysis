@@ -26,12 +26,13 @@ from genetics.pgs.published import (
     build_codd2021_scoring_file,
     extract_codd2021_rows,
 )
-from genetics.pgs.runner import PolygenicStage, locate_scoring_file
+from genetics.pgs.runner import PolygenicStage, locate_scoring_file, open_verified_published
 from genetics.pgs.scoring import ScoringFile
 from genetics.refs import lock as refs_lock
 from genetics.refs import manifest as refs_manifest
 from genetics.refs import postprocess
-from genetics.refs.postprocess import ProcessStatus
+from genetics.refs.postprocess import ProcessError, ProcessStatus
+from genetics.refs.provenance import _artifact_rows
 
 
 def _col_letter(index: int) -> str:
@@ -370,3 +371,230 @@ def test_fetched_codd2021_scoring_file_matches_published_sentinels() -> None:
     # Also verify lock entry stands cleanly in committed manifest.lock.
     locked = refs_lock.read(reference_lock()).sources["codd2021_ltl_sentinels_grch37"]
     assert locked.license_id == "CC-BY-4.0"
+
+
+def test_hbb_followed_by_new_locus_with_blank_gene_is_not_dropped(tmp_path: Path) -> None:
+    """Resetting current_gene when Locus changes prevents a subsequent locus from inheriting HBB."""
+    rows = [
+        *_SYNTHETIC_ST1_ROWS,
+        [
+            "",
+            "138",
+            "2",
+            "rs11125529",
+            "54475866",
+            "",  # blank gene cell on a new non-HBB locus
+            "known",
+            "A",
+            "C",
+            "0.16",
+            "0.16",
+            "0.055 (0.045 , 0.065)",
+            "1E-30",
+            "460000",
+            "0.056 (0.046 , 0.066)",
+            "1E-30",
+            "Y",
+            "0.055 (0.045 , 0.065)",
+            "1E-30",
+        ],
+    ]
+    xlsx = tmp_path / "after_hbb.xlsx"
+    _write_synthetic_xlsx(xlsx, rows)
+    extracted = extract_codd2021_rows(xlsx)
+    assert ("rs11125529", "2", "54475866", "A", "C", "0.056") in extracted
+
+
+def test_extract_codd2021_refuses_missing_hbb_swapped_dups_and_corrupt_ooxml(
+    tmp_path: Path,
+) -> None:
+    # Missing HBB artifact rows fails loudly rather than silently skipping exclusion.
+    no_hbb = tmp_path / "no_hbb.xlsx"
+    _write_synthetic_xlsx(no_hbb, _SYNTHETIC_ST1_ROWS[:-2])
+    with pytest.raises(PgsError, match="expected HBB artifact rows"):
+        extract_codd2021_rows(no_hbb)
+
+    # Swapped alleles at the same (chrom, pos) are rejected as duplicates.
+    swapped_row = list(_SYNTHETIC_ST1_ROWS[3])
+    swapped_row[7], swapped_row[8] = swapped_row[8], swapped_row[7]
+    swapped = tmp_path / "swapped.xlsx"
+    _write_synthetic_xlsx(swapped, [*_SYNTHETIC_ST1_ROWS, swapped_row])
+    with pytest.raises(PgsError, match="duplicate variant"):
+        extract_codd2021_rows(swapped)
+
+    # Corrupt sheet1 XML raises PgsError (not uncaught ET.ParseError).
+    corrupt_xml = tmp_path / "corrupt.xlsx"
+    with zipfile.ZipFile(corrupt_xml, "w") as zf:
+        zf.writestr("xl/worksheets/sheet1.xml", "<worksheet><broken")
+    with pytest.raises(PgsError, match="Cannot read Codd 2021"):
+        extract_codd2021_rows(corrupt_xml)
+
+    # Out-of-bounds shared string index raises PgsError (not uncaught IndexError).
+    bad_sst = tmp_path / "bad_sst.xlsx"
+    ns = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+    with zipfile.ZipFile(bad_sst, "w") as zf:
+        zf.writestr("xl/sharedStrings.xml", f'<sst xmlns="{ns}"></sst>')
+        zf.writestr(
+            "xl/worksheets/sheet1.xml",
+            f'<worksheet xmlns="{ns}"><sheetData>'
+            '<row r="1"><c r="A1" t="s"><v>99</v></c></row>'
+            "</sheetData></worksheet>",
+        )
+    with pytest.raises(PgsError, match="Invalid shared string index"):
+        extract_codd2021_rows(bad_sst)
+
+    # Workbook whose sheet is not named "Supplementary Table 1" is refused.
+    wrong_sheet = tmp_path / "wrong_sheet.xlsx"
+    with zipfile.ZipFile(wrong_sheet, "w") as zf:
+        zf.writestr(
+            "xl/workbook.xml",
+            f'<workbook xmlns="{ns}"><sheets><sheet name="Wrong" sheetId="1"/></sheets></workbook>',
+        )
+        zf.writestr("xl/worksheets/sheet1.xml", f'<worksheet xmlns="{ns}"><sheetData/></worksheet>')
+    with pytest.raises(PgsError, match="no sheet named 'Supplementary Table 1'"):
+        extract_codd2021_rows(wrong_sheet)
+
+
+def test_scoring_strictness_and_truncated_gzip_provenance(tmp_path: Path) -> None:
+    # _hmPOS_GRCh37 filename with no #HmPOS_build header is still refused.
+    hmpos_no_hdr = tmp_path / "PGS000001_hmPOS_GRCh37.txt.gz"
+    with gzip.open(hmpos_no_hdr, "wt", encoding="utf-8") as fh:
+        fh.write(
+            "\n".join(
+                [
+                    "#format_version=2.0",
+                    "#pgs_id=PGS000001",
+                    "#genome_build=GRCh37",
+                    "#variants_number=1",
+                    "\t".join(
+                        [
+                            "chr_name",
+                            "chr_position",
+                            "effect_allele",
+                            "other_allele",
+                            "effect_weight",
+                        ]
+                    ),
+                    "\t".join(["1", "100", "A", "G", "0.1"]),
+                ]
+            )
+            + "\n"
+        )
+    with pytest.raises(PgsError, match="disagrees with declared score or harmonized build"):
+        ScoringFile._open_checked(hmpos_no_hdr, pgs_id="PGS000001")
+
+    # open_published refuses missing or mismatched #license and missing #gwas_ancestry.
+    def _write_pub(name: str, extra_headers: list[str]) -> Path:
+        target = tmp_path / name
+        with gzip.open(target, "wt", encoding="utf-8") as fh:
+            fh.write(
+                "\n".join(
+                    [
+                        "#format_version=2.0",
+                        f"#pgs_id={CODD2021_PGS_ID}",
+                        "#genome_build=GRCh37",
+                        "#HmPOS_build=GRCh37",
+                        "#variants_number=1",
+                        *extra_headers,
+                        "\t".join(
+                            [
+                                "rsID",
+                                "chr_name",
+                                "chr_position",
+                                "effect_allele",
+                                "other_allele",
+                                "effect_weight",
+                                "hm_chr",
+                                "hm_pos",
+                            ]
+                        ),
+                        "\t".join(["rs1", "1", "100", "A", "G", "0.1", "1", "100"]),
+                    ]
+                )
+                + "\n"
+            )
+        return target
+
+    no_lic = _write_pub(
+        f"{CODD2021_PGS_ID}_GRCh37.txt.gz",
+        ["#gwas_ancestry=Multi-ancestry (including European):100"],
+    )
+    with pytest.raises(PgsError, match="licence is missing or disagrees"):
+        ScoringFile.open_published(
+            no_lic,
+            manifest_source="codd2021_ltl_sentinels_grch37",
+            license_id="CC-BY-4.0",
+            metadata_source=fingerprint(no_lic),
+        )
+
+    no_anc = _write_pub(f"{CODD2021_PGS_ID}_GRCh37.txt.gz", ["#license=CC-BY-4.0"])
+    with pytest.raises(PgsError, match="lacks declared GWAS ancestry"):
+        ScoringFile.open_published(
+            no_anc,
+            manifest_source="codd2021_ltl_sentinels_grch37",
+            license_id="CC-BY-4.0",
+            metadata_source=fingerprint(no_anc),
+        )
+
+    # Truncated .txt.gz raises ProcessError in _artifact_rows (not uncaught EOFError/zlib.error).
+    truncated = tmp_path / "truncated.txt.gz"
+    raw_gz = no_anc.read_bytes()
+    truncated.write_bytes(raw_gz[: max(1, len(raw_gz) // 2)])
+    with pytest.raises(ProcessError, match="cannot count artifact rows"):
+        _artifact_rows(truncated)
+
+
+def test_open_verified_published_enforces_lock_and_provenance(tmp_path: Path) -> None:
+    source = refs_manifest.load().get("codd2021_ltl_sentinels_grch37")
+    refs_root = tmp_path / "references"
+    source_dir = refs_root / source.id
+    xlsx = source_dir / "41588_2021_944_MOESM4_ESM.xlsx"
+    sha = _write_synthetic_xlsx(xlsx, _SYNTHETIC_ST1_ROWS)
+    (created,) = postprocess.run(source, root=refs_root, input_digests={xlsx.name: sha})
+    assert created.status is ProcessStatus.CREATED
+    derived = source_dir / f"{CODD2021_PGS_ID}_GRCh37.txt.gz"
+    lock_file = refs_root / "manifest.lock"
+    lock_file.write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "sources": {
+                    source.id: {
+                        "version": source.version,
+                        "license": {
+                            "id": source.license_id,
+                            "standing": "permissive",
+                            "authoritative": True,
+                        },
+                        "opt_in_required": False,
+                        "opt_in_granted": False,
+                        "manual_step_pending": False,
+                        "obligations": [],
+                        "files": {
+                            xlsx.name: {
+                                "url": source.files[0].url,
+                                "sha256": sha,
+                                "size_bytes": xlsx.stat().st_size,
+                                "first_seen": "2026-12-13",
+                            }
+                        },
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    scoring = open_verified_published(derived, lock_path=lock_file)
+    assert scoring.headers["pgs_id"] == CODD2021_PGS_ID
+
+    # Forged copy outside provenance verification is refused.
+    forged = tmp_path / f"{CODD2021_PGS_ID}_GRCh37.txt.gz"
+    forged.write_bytes(derived.read_bytes())
+    with pytest.raises(PgsError, match="not fetched and locked"):
+        open_verified_published(forged, lock_path=lock_file)
+
+    # Tampered derived file fails provenance verification loudly.
+    derived.write_bytes(derived.read_bytes() + b"\x00")
+    with pytest.raises(PgsError, match="failed provenance verification"):
+        open_verified_published(derived, lock_path=lock_file)
