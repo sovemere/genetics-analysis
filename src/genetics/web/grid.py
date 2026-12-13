@@ -67,6 +67,7 @@ class GridQuery:
     tiers: frozenset[str] = frozenset()
     sections: frozenset[str] = frozenset()
     interpreted_only: bool = False
+    hide_limits: bool = False
     ignored: tuple[str, ...] = ()
     """Parameter values dropped as unrecognised, reported on the page rather than obeyed.
 
@@ -79,12 +80,14 @@ class GridQuery:
 
     @property
     def is_filtered(self) -> bool:
-        return bool(self.tiers or self.sections or self.interpreted_only)
+        return bool(self.tiers or self.sections or self.interpreted_only or self.hide_limits)
 
     def matches(self, card: CardView) -> bool:
         if self.tiers and card.tier_key not in self.tiers:
             return False
         if self.sections and card.section not in self.sections:
+            return False
+        if self.hide_limits and card.is_impossibility:
             return False
         return not (self.interpreted_only and not card.is_interpreted)
 
@@ -99,6 +102,7 @@ class GridQuery:
             tiers=self.tiers,
             sections=self.sections,
             interpreted_only=self.interpreted_only,
+            hide_limits=self.hide_limits,
         )
 
     @property
@@ -117,6 +121,8 @@ class GridQuery:
         pairs.extend(("section", value) for value in sorted(self.sections))
         if self.interpreted_only:
             pairs.append(("interpreted", "1"))
+        if self.hide_limits:
+            pairs.append(("hide_limits", "1"))
         return tuple(pairs)
 
     @property
@@ -193,6 +199,8 @@ def parse_query(params: Mapping[str, Sequence[str]]) -> GridQuery:
     truthy = {"1", "true", "yes", "on"}
     interpreted_values = [value for value in params.get("interpreted", ()) if value]
     interpreted = bool(interpreted_values) and interpreted_values[-1].lower() in truthy
+    hide_limit_values = [value for value in params.get("hide_limits", ()) if value]
+    hide_limits = bool(hide_limit_values) and hide_limit_values[-1].lower() in truthy
 
     return GridQuery(
         group=single("group", GROUPS, GROUP_BY_SECTION),
@@ -200,6 +208,7 @@ def parse_query(params: Mapping[str, Sequence[str]]) -> GridQuery:
         tiers=many("tier", frozenset(filterable_tiers())),
         sections=many("section", frozenset(filterable_sections())),
         interpreted_only=interpreted,
+        hide_limits=hide_limits,
         ignored=tuple(ignored),
     )
 

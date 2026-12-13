@@ -1070,7 +1070,15 @@ ARRANGED: Final[dict[type, tuple[str, ...]]] = {
     views.FilterOption: ("value", "label", "count", "selected"),
     views.RelatedLink: ("card_id", "title", "section_title", "url"),
     views.LimitLink: ("card_id", "title", "url"),
-    views.GridQuery: ("group", "sort", "tiers", "sections", "interpreted_only", "ignored"),
+    views.GridQuery: (
+        "group",
+        "sort",
+        "tiers",
+        "sections",
+        "interpreted_only",
+        "hide_limits",
+        "ignored",
+    ),
 }
 """The grid's classes, which arrange cards the run already holds. :func:`_check_grid` compares
 them; the fields are pinned here so that a new one is brought to it."""

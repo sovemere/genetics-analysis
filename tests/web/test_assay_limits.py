@@ -214,6 +214,7 @@ def test_the_head_of_the_section_names_its_limits_before_any_card() -> None:
         {"tier": ["strong"]},
         {"section": ["traits"]},
         {"interpreted": ["1"]},
+        {"hide_limits": ["1"]},
     ],
 )
 def test_a_filter_hides_the_cards_and_the_section_still_names_them(
@@ -259,6 +260,33 @@ def test_a_section_with_no_limit_says_nothing_about_limits() -> None:
     panel = _panel(_grid(_shell(CARRIER)), "traits")
     assert "Not determinable" not in panel
     assert "What this array cannot determine" not in panel
+
+
+def test_hide_limits_hides_only_impossibility_cards_and_keeps_findings_and_unmatched() -> None:
+    """The dedicated toggle hides assay-limit cards while leaving matched and unmatched cards visible."""
+    default = _shell(CARRIER)
+    assert not default.grid.query.hide_limits
+    assert not default.grid.is_filtered
+
+    shell = _shell(CARRIER, hide_limits=["1"])
+    assert shell.grid.query.hide_limits is True
+    assert shell.grid.is_filtered is True
+    assert shell.grid.query.query_string == "?hide_limits=1"
+    assert shell.grid.query.with_group("tier").hide_limits is True
+    assert shell.grid.query.unfiltered().hide_limits is False
+    assert shell.grid.hidden == 2
+
+    repro = _group(shell, "reproductive")
+    assert not repro.limit_cards
+    # Both the matched carrier card and all 6 marker_absent cards stay visible.
+    assert len(repro.findings) == 7
+    assert repro.hidden == 2
+
+    panel = _panel(_grid(shell), "reproductive")
+    assert "Not determinable from this array:" in panel
+    assert "What this array cannot determine" not in panel
+    assert "2 more card(s) in this group are hidden by the current filter." in panel
+    assert "Title carrier_matched" in panel and "Title carrier_absent_0" in panel
 
 
 def test_every_section_of_a_committed_pack_run_names_its_limits() -> None:

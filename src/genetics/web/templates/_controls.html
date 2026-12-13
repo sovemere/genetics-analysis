@@ -79,6 +79,12 @@
     Only cards with an interpretation
   </label>
 
+  <label class="control inlinecheck">
+    <input type="checkbox" name="hide_limits" value="1"
+           {% if shell.grid.query.hide_limits %}checked{% endif %}>
+    Hide not-determinable cards
+  </label>
+
   <div class="control controlactions">
     <button type="submit">Apply</button>
     {% if shell.grid.is_filtered %}

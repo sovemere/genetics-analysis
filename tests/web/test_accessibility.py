@@ -233,6 +233,7 @@ PAGES = (
     f"/runs/{RUN_ID}",
     f"/runs/{RUN_ID}?group=tier",
     f"/runs/{RUN_ID}?tier=strong",
+    f"/runs/{RUN_ID}?hide_limits=1",
     f"/runs/{RUN_ID}/search",
     f"/runs/{RUN_ID}/search?q=hair",
     f"/runs/{RUN_ID}/search?q=%3F%21",
